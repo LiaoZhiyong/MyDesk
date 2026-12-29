@@ -131,13 +131,13 @@ int main(int argc, char *argv[])
         QString viewToggleGroupId;
         QObject::connect(&view, &AppListView::groupViewToggleRequested, [&](const QString &id) { viewToggleGroupId = id; });
 
-        // first row center: header 32 + body pad 3 + 23
-        doubleClickWidget(&view, QPoint(120, 58));
+        // first row center with compact 42px rows: header 32 + body pad 3 + 21
+        doubleClickWidget(&view, QPoint(120, 56));
         QTest::qWait(30);
         check(appCount == 1 && lastAppId.endsWith(QStringLiteral("Google Chrome.lnk"), Qt::CaseInsensitive), QStringLiteral("view: dblclick first row emits appActivated"));
 
         // folder row is index 6 inside the first group
-        doubleClickWidget(&view, QPoint(120, 32 + 3 + 6 * 46 + 23));
+        doubleClickWidget(&view, QPoint(120, 32 + 3 + 6 * 42 + 21));
         QTest::qWait(30);
         check(folderCount == 1 && lastFolderName == QStringLiteral("会议与汇报"), QStringLiteral("view: dblclick folder row emits folderActivated"));
 
@@ -999,12 +999,17 @@ int main(int argc, char *argv[])
         doubleClickWidget(&view, QPoint(overlapX, 45));
         check(activated == 0, QStringLiteral("dblclick-guard: scrollbar overlap does not launch row"));
 
-        doubleClickWidget(&view, QPoint(120, 58));
+        doubleClickWidget(&view, QPoint(120, 56));
         check(activated == 1, QStringLiteral("dblclick-guard: normal row double click still launches"));
 
-        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 58));
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        const QString firstRowKey = view.selectedKey();
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 98)); // 35 + 42 + 21
+        check(view.selectedKey() != firstRowKey && !firstRowKey.isEmpty(),
+              QStringLiteral("compact-list: default row pitch is 42px (row 2 center at y=98)"));
+
         view.clearDoubleClickState();
-        QMouseEvent orphanDbl(QEvent::MouseButtonDblClick, QPointF(120, 58), view.mapToGlobal(QPoint(120, 58)),
+        QMouseEvent orphanDbl(QEvent::MouseButtonDblClick, QPointF(120, 56), view.mapToGlobal(QPoint(120, 56)),
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&view, &orphanDbl);
         check(activated == 1, QStringLiteral("dblclick-guard: DblClick without preceding row press is ignored"));
@@ -1119,8 +1124,8 @@ int main(int argc, char *argv[])
         list.selectAppById(QStringLiteral("font-app0"));
         const QFontMetrics fm(Theme::font(12, QFont::Normal));
         const qreal nameH = qMax<qreal>(20.0, fm.height() + 4.0);
-        const qreal metaOffset = 5.0 + nameH + 1.0;
-        const qreal rowH = metaOffset + qMax<qreal>(17.0, fm.height() + 2.0) + 5.0;
+        const qreal metaOffset = 4.0 + nameH + 1.0;
+        const qreal rowH = metaOffset + qMax<qreal>(17.0, fm.height() + 2.0) + 4.0;
         const int secondCenterY = qRound(35.0 + rowH + rowH / 2.0);
         QTest::mouseClick(&list, Qt::LeftButton, Qt::NoModifier, QPoint(120, secondCenterY));
         check(list.selectedKey() == secondKeyBefore && rowH > 46.0,

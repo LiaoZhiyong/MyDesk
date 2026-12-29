@@ -519,23 +519,24 @@ struct AppListView::Private {
     }
 
     // Shared list-row vertical metrics so layout and painting never drift apart.
-    // At the default 12px font these evaluate to rowH=46, name (5, 20), meta (24, 17).
+    // At the default 12px font these evaluate to rowH=42, name (4, 20), meta (22, 17),
+    // leaving ~5px between the 32px icon content and the highlight's top/bottom edges.
     qreal listMetrics(qreal &nameOffset, qreal &nameH, qreal &metaOffset, qreal &metaH) const
     {
         if (Theme::fontBaseSize() <= 12) {
-            nameOffset = 5.0;
+            nameOffset = 4.0;
             nameH = 20.0;
-            metaOffset = 24.0;
+            metaOffset = 22.0;
             metaH = 17.0;
-            return 46.0;
+            return 42.0;
         }
         const QFontMetrics nfm(Theme::font(12, QFont::Normal));
         const QFontMetrics mfm(Theme::font(12, QFont::Normal));
-        nameOffset = 5.0;
+        nameOffset = 4.0;
         nameH = qMax<qreal>(20.0, nfm.height() + 4.0);
         metaOffset = nameOffset + nameH + 1.0;
         metaH = qMax<qreal>(17.0, mfm.height() + 2.0);
-        return metaOffset + metaH + 5.0;
+        return metaOffset + metaH + 4.0;
     }
 
     int gridColumns() const
