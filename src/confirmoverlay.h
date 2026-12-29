@@ -1,0 +1,40 @@
+#pragma once
+
+#include <QWidget>
+
+class QFrame;
+class QLabel;
+class QPushButton;
+class QToolButton;
+
+class ConfirmOverlay : public QWidget {
+    Q_OBJECT
+public:
+    explicit ConfirmOverlay(QWidget *parent = nullptr);
+
+    void open(const QString &title, const QString &message, const QString &confirmText);
+    void closeOverlay();
+    bool isOpen() const { return m_open; }
+    void relayout();
+
+signals:
+    void confirmed();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+
+private:
+    void applyTheme();
+
+    QFrame *m_card = nullptr;
+    QLabel *m_iconBadge = nullptr;
+    QLabel *m_title = nullptr;
+    QLabel *m_message = nullptr;
+    QPushButton *m_cancelBtn = nullptr;
+    QPushButton *m_deleteBtn = nullptr;
+    QToolButton *m_closeBtn = nullptr;
+    bool m_open = false;
+};

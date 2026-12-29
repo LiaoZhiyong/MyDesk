@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>Mydesk · 桌面抽屉 — 界面原型</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%23c9f36c'/%3E%3Cpath d='M8 11.5 16 6.5l8 5v9l-8 5-8-5v-9Z' fill='none' stroke='%2312211d' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M8 12.5 16 17l8-4.5M16 17v9' fill='none' stroke='%2312211d' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- 界面图标库 -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.6"/><path d="M16.2 16.2 20.6 20.6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.8 2.55 5.17 5.7.83-4.13 4.02.98 5.68L12 16.82 6.9 19.5l.98-5.68L3.75 9.8l5.7-.83L12 3.8Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.4" height="6.4" rx="1.9"/><rect x="13.6" y="4" width="6.4" height="6.4" rx="1.9"/><rect x="4" y="13.6" width="6.4" height="6.4" rx="1.9"/><rect x="13.6" y="13.6" width="6.4" height="6.4" rx="1.9"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8.5 6.5h11M8.5 12h11M8.5 17.5h11"/><circle cx="4.4" cy="6.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="4.4" cy="12" r="1.15" fill="currentColor" stroke="none"/><circle cx="4.4" cy="17.5" r="1.15" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.1 1.9"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9.2 4h5.6l-.9 5.1 2.9 2.9v1.2H7.2V12l2.9-2.9L9.2 4Z"/><path d="M12 13.2V20"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5.5 12h13"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.6A2.6 2.6 0 0 1 6.1 5h3.5c.7 0 1.4.3 1.9.9l.8 1h5.6a2.6 2.6 0 0 1 2.6 2.6v6.9a2.6 2.6 0 0 1-2.6 2.6H6.1a2.6 2.6 0 0 1-2.6-2.6V7.6Z"/><path d="M12 11.4v4.2M9.9 13.5h4.2"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.6A2.6 2.6 0 0 1 6.1 5h3.5c.7 0 1.4.3 1.9.9l.8 1h5.6a2.6 2.6 0 0 1 2.6 2.6v6.9a2.6 2.6 0 0 1-2.6 2.6H6.1a2.6 2.6 0 0 1-2.6-2.6V7.6Z"/></symbol>
+    <symbol id="i-folder-solid" viewBox="0 0 24 24"><path d="M3.2 7.6A2.7 2.7 0 0 1 5.9 4.9h3.4c.8 0 1.5.3 2 1l.7.9h6.1a2.7 2.7 0 0 1 2.7 2.7v6.8a2.7 2.7 0 0 1-2.7 2.7H5.9a2.7 2.7 0 0 1-2.7-2.7V7.6Z" fill="currentColor" stroke="none"/><path d="M3.8 10.7h16.4" stroke="rgba(255,255,255,.45)" stroke-width="1.3"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9.2 6 6 6-6"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7M8.5 7H17v8.5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8"/><path d="M12 11v5.2"/><circle cx="12" cy="7.9" r=".95" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.6 4.4 4.4L19 7.4"/></symbol>
+    <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3.2" y="7.2" width="17.6" height="12.6" rx="3.2"/><path d="M8.6 7.2V6.1a2 2 0 0 1 2-2h2.8a2 2 0 0 1 2 2v1.1M3.4 12.8c5.6 1.9 12 1.9 17.6 0"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 2.1-.8 2.1-1.9 0-.6-.3-1-.3-1.6 0-.9.7-1.6 1.6-1.6h2c2.2 0 3.8-1.8 3.8-4.1 0-4.5-4.1-7.8-9.2-7.8Z"/><circle cx="7.6" cy="11.6" r="1" fill="currentColor" stroke="none"/><circle cx="10.2" cy="7.6" r="1" fill="currentColor" stroke="none"/><circle cx="14.6" cy="7.8" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8.5 7.2-4.8 4.8 4.8 4.8M15.5 7.2l4.8 4.8-4.8 4.8M13.4 4.6l-2.8 14.8"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.6c0 4.1-3.6 7.3-8 7.3-1 0-1.9-.2-2.8-.5L4.6 20l1.2-3.6A7 7 0 0 1 4 11.6C4 7.5 7.6 4.3 12 4.3s8 3.2 8 7.3Z"/><circle cx="8.8" cy="11.7" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="11.7" r="1" fill="currentColor" stroke="none"/><circle cx="15.2" cy="11.7" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4.5 14.2v-2.4a7.5 7.5 0 0 1 15 0v2.4"/><rect x="3.5" y="13.2" width="4.2" height="6.6" rx="2"/><rect x="16.3" y="13.2" width="4.2" height="6.6" rx="2"/></symbol>
+  </svg>
+
+  <div class="stage">
+    <div class="app-window" id="appWindow">
+
+      <!-- 顶栏：品牌 + 窗口工具 -->
+      <header class="titlebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M5 8.2 12 4l7 4.2v7.6L12 20l-7-4.2V8.2Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/>
+              <path d="M5 9.4 12 13.5l7-4.1M12 13.5V20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+            </svg>
+          </span>
+          <span class="brand-name">Mydesk</span>
+          <span class="brand-tag">桌面抽屉</span>
+        </div>
+        <div class="title-actions">
+          <button class="tb-btn" type="button" id="pinToggle" aria-label="窗口置顶" aria-pressed="false" title="窗口置顶">
+            <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-pin"></use></svg>
+          </button>
+          <span class="tb-divider" aria-hidden="true"></span>
+          <button class="tb-btn win" type="button" data-win="minimize" aria-label="最小化" title="最小化">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 8h9.2"/></svg>
+          </button>
+          <button class="tb-btn win is-close" type="button" data-win="close" aria-label="关闭" title="关闭">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- 工作台信息 -->
+      <section class="workspace" aria-label="工作台信息">
+        <div class="ws-avatar" aria-hidden="true">林<i class="presence"></i></div>
+        <div class="ws-info">
+          <div class="ws-name-row">
+            <h1>林默的工作台</h1>
+            <span class="ws-badge">本地</span>
+          </div>
+          <p id="wsSummary">24 个应用 · 5 个分组</p>
+        </div>
+        <div class="ws-actions">
+          <button class="ws-add" type="button" data-action="open-add-group" title="添加分组并指定映射目录">
+            <svg class="ic" width="14" height="14" aria-hidden="true"><use href="#i-folder-plus"></use></svg>
+            <span>添加分组</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 搜索 -->
+      <div class="search-row">
+        <label class="search-box" id="searchBox" for="searchInput">
+          <svg class="ic search-icon" width="15" height="15" aria-hidden="true"><use href="#i-search"></use></svg>
+          <input id="searchInput" type="text" placeholder="搜索应用、分组或文件夹" autocomplete="off" spellcheck="false" maxlength="36" aria-label="搜索应用、分组或文件夹">
+          <button class="search-clear" type="button" id="searchClear" aria-label="清空搜索" hidden>
+            <svg class="ic" width="11" height="11" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+          <kbd class="search-kbd" id="searchKbd">Ctrl K</kbd>
+        </label>
+      </div>
+
+      <!-- 三个轻标签 + 列表 / 网格切换 -->
+      <div class="tabs-row">
+        <nav class="tabs" role="tablist" aria-label="应用视图">
+          <button class="tab is-active" type="button" role="tab" data-tab="apps" aria-selected="true">
+            <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-grid"></use></svg>
+            <span>应用</span>
+            <em class="tab-count" id="countApps">24</em>
+          </button>
+          <button class="tab" type="button" role="tab" data-tab="favorites" aria-selected="false">
+            <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-star"></use></svg>
+            <span>收藏</span>
+            <em class="tab-count" id="countFavorites">5</em>
+          </button>
+          <button class="tab" type="button" role="tab" data-tab="recent" aria-selected="false">
+            <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-clock"></use></svg>
+            <span>最近</span>
+            <em class="tab-count" id="countRecent">18</em>
+          </button>
+        </nav>
+        <button class="view-toggle" type="button" id="viewToggle" aria-label="切换为网格视图" title="切换为网格视图">
+          <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-grid"></use></svg>
+        </button>
+      </div>
+
+      <!-- 抽屉分组 + 应用 / 文件夹列表 -->
+      <div class="list-wrap" id="listWrap">
+        <div class="app-list" id="appList" role="listbox" tabindex="0" aria-label="应用列表"></div>
+      </div>
+
+      <!-- 底部轻工具条 -->
+      <footer class="bottombar">
+        <span class="status"><i class="status-dot" aria-hidden="true"></i><span id="statusText">本地已保存 · 双击启动</span></span>
+        <div class="bottom-actions">
+          <button class="bb-link" type="button" data-action="toggle-all" id="toggleAllBtn">折叠全部分组</button>
+          <button class="bb-btn" type="button" data-action="settings" aria-label="设置" title="设置">
+            <svg class="ic" width="15" height="15" aria-hidden="true"><use href="#i-settings"></use></svg>
+          </button>
+        </div>
+      </footer>
+
+      <!-- 添加分组弹窗（仅界面演示） -->
+      <div class="modal-layer" id="addGroupModal" role="dialog" aria-modal="true" aria-labelledby="addGroupTitle" aria-hidden="true">
+        <div class="modal-backdrop" data-close-modal></div>
+        <div class="modal">
+          <button class="modal-close" type="button" data-close-modal aria-label="关闭弹窗">
+            <svg class="ic" width="14" height="14" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+          <div class="modal-head">
+            <span class="modal-icon" aria-hidden="true">
+              <svg class="ic" width="18" height="18"><use href="#i-folder-plus"></use></svg>
+            </span>
+            <div>
+              <h2 id="addGroupTitle">添加分组</h2>
+              <p>为分组指定一个映射目录，目录里的快捷方式会自动成为应用。</p>
+            </div>
+          </div>
+
+          <form id="addGroupForm" novalidate>
+            <div class="field">
+              <label class="field-label" for="groupNameInput">分组名称</label>
+              <input class="text-input" id="groupNameInput" type="text" maxlength="16" placeholder="例如：日常工具" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label class="field-label" for="groupDirInput">映射目录</label>
+              <div class="dir-field">
+                <span class="dir-field-icon" aria-hidden="true">
+                  <svg class="ic" width="15" height="15"><use href="#i-folder-solid"></use></svg>
+                </span>
+                <input id="groupDirInput" type="text" placeholder="例如：D:\Apps\日常工具" autocomplete="off" spellcheck="false">
+                <button class="dir-pick" type="button" data-action="pick-directory" title="选择目录（原型演示）">选择</button>
+              </div>
+            </div>
+
+            <p class="form-hint">
+              <svg class="ic" width="13" height="13" aria-hidden="true"><use href="#i-info"></use></svg>
+              <span>更深一层的子目录显示为文件夹，双击由系统资源管理器打开。</span>
+            </p>
+            <div class="form-error" id="addGroupError" role="alert" hidden></div>
+
+            <div class="form-actions">
+              <button class="btn-cancel" type="button" data-close-modal>取消</button>
+              <button class="btn-submit" type="submit">添加分组</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

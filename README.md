@@ -1,0 +1,232 @@
+# MyDesk · 桌面抽屉
+
+轻量的 Windows 桌面应用启动器：**目录即分组，目录中的文件即条目**。
+
+- 技术栈：**C++17 + Qt 5.15.2 Widgets（MSVC 2019 64-bit）+ CMake**
+- 单进程原生程序，不使用 QML / WebView / Electron
+- 默认配置：`%APPDATA%\MyDesk\config.json`
+- 图标缓存：`%LOCALAPPDATA%\MyDesk\icons\`
+
+界面原型见仓库根目录的 `index.html`、`styles.css`、`app.js`，本目录的 `src/` 是依据原型实现的正式 Qt Widgets 版本。
+
+## 功能
+
+- **原生无边框窗口**（默认宽度等于最小宽度 380px、自适应屏幕高度；支持鼠标拖动四边/四角缩放，内置最小尺寸 380 × 480）：保留 `WS_THICKFRAME` 并在 `WM_NCCALCSIZE` 中让客户区铺满窗口，去掉系统标题栏的同时由 **Windows 原生 DWM 绘制窗口阴影**；缩放通过 `WM_NCHITTEST` 命中 5px 不可见边框交由系统原生缩放循环处理，直角边缘、不透明窗口
+- **自绘标题栏**：品牌区、置顶、最小化、关闭到托盘；拖动由主窗口统一处理（原生 `SetWindowPos`）
+- **窗口吸附（类 IM 体验）**
+  - 拖动窗口时始终约束在当前屏幕的工作区内，窗口不会被拖到屏幕外
+  - 松手时靠近屏幕左 / 右 / 下边缘自动贴边吸附
+  - 拖到屏幕顶部时吸附顶部并自动上滑收纳，只在屏幕顶端保留 4px 触发条（标题栏绘制居中提示条）
+  - 鼠标悬停触发条时窗口向下滑出，鼠标离开窗口范围后窗口上滑收纳；吸附期间窗口置顶，取消吸附后恢复原有置顶状态
+  - 最小化 / 收起托盘 / 从托盘恢复时会自动取消顶部吸附，避免窗口停留在屏幕外
+- **图标渲染**
+  - 应用图标按 **256px** 向系统提取（`IShellItemImageFactory`），再在内存中按实际显示尺寸用 **Lanczos3** 缩放并缓存（低分辨率图标高质量放大，大图标缩小）
+  - **所有图标统一显示尺寸**：提取或裁剪透明边距后，按内容包围盒等比缩放到同一内容框（网格 44px / 列表 32px），小的放大、大的缩小；不透明方形图标在统一内容框内保留圆角裁切
+  - 裁剪时忽略旧版 Shell 图标在 256px 画布外圈留下的低透明度杂边（alpha ≤ 128 不参与包围盒计算），避免“小图标外套一个大边框”
+  - 子目录使用 **Windows 系统默认文件夹图标**（同样按 256px 提取并做统一裁切缩放），提取失败时回退矢量文件夹图标
+  - 绘制阶段使用整数像素 1:1 绘制，不再在 96px→34.56px 之类的半像素位置做实时重采样
+  - 网格采用随窗口宽度自适应的流式列数：单元格最小宽度 90px，列数与单元格宽度按可用宽度自动重排并保持整数像素定位（默认 380px 窗口为 4 列 × 90px），宽度增减时图标按新列数换行
+  - 滚动条为悬浮式：不占内容宽度，平时隐藏，鼠标移入列表且内容可滚动时显示在右侧边缘（圆角胶囊，可拖动）
+  - **不再绘制常驻的图标圆角底框**：铺满式方形图标按内容框圆角裁切直接绘制，透明图标居中直接绘制，文件夹使用系统图标
+  - **只有选中项才显示背景矩形**（网格为淡绿直角矩形，列表为整行淡绿 + 左侧直角色条）；悬停不显示矩形
+  - 磁盘图标缓存键加入 `|256|v2`，旧的 96px 缓存会自动失效
+- **字体与文字渲染**
+  - **字体引擎按缩放方式自适应**（`theme.h` 的 `applyFontRendering`）：
+    - 整数缩放（100% / 200%，Qt DPR 为整数）：GDI 引擎 + `PreferFullHinting` + `PreferAntialias`（`CLEARTYPE_QUALITY`），即 Win32 原生控件的 ClearType 亚像素抗锯齿 + 整像素 hinting；注意必须显式启用 `PreferAntialias` 且不能设置 `NoSubpixelAntialias`，否则 Qt 会退回灰度抗锯齿，小字号中文明显发虚、偏细
+    - 非整数缩放（125% / 150%，Qt DPR 非整数）：DirectWrite 引擎 + `PreferVerticalHinting`（`CLEARTYPE_NATURAL`），因缩放变换下 GDI 字体度量与渲染不如 DirectWrite 均匀
+  - **显式指定字体回退链**（`QFont::setFamilies`）：`Segoe UI Variable Text → Segoe UI → Microsoft YaHei UI → Microsoft YaHei`，与 HTML 原型 CSS 的 `font-family` 一致；只写 `QFont("Segoe UI")` 时 Qt 5.15 的 Windows 回退实际会选中 **宋体（SimSun）**，宋体小字号笔画细且没有真正粗体（只能合成加粗），这是此前中文“发虚”的主要原因
+  - `DemiBold(600)` 映射为真实 `Bold(700)`，标题 / 应用名保持粗体层级；全部使用 Regular 会让小字号中文在 100% 缩放下显得细弱、层级不分
+  - 中文最小字号为 12px（常规字重）：网格应用名与空分组按钮此前用 11px 粗体，雅黑在 11px 加粗时笔画粘连、ClearType 彩边明显，改为与底部状态栏一致的 12px 常规后笔画清晰
+  - 如需对比旧引擎：启动前设置 `QT_QPA_PLATFORM=windows:fontengine=freetype` 使用 FreeType
+  - 次级文字颜色按浅色主题略微加深
+- **应用抽屉**
+  - 顶部不再分标签页；搜索框通栏显示，底部状态栏右侧提供“添加分组”按钮；列表 / 网格切换按钮位于**每个分组标题栏右侧**（悬停分组标题时显示，点击只切换当前分组，状态写入配置持久记忆），底部状态栏不再放全局视图切换按钮
+  - 分组抽屉可折叠、可全部折叠或展开；分组标题悬停后可打开该分组的映射目录，或点击删除按钮移除分组（需确认）
+  - 列表模式：图标 + 名称 + “快捷方式 / 网址快捷方式 / 程序 / `<扩展名> 文件`”；子目录显示为文件夹行
+  - 网格模式：只显示图标与名称（名称预留两行空间，一行放不下自动换行并居中，两行仍放不下才以省略号截断；悬停显示完整名称）
+  - 单击选中，双击应用启动；双击文件夹调用系统资源管理器打开；`↑` `↓` `←` `→` `Home` `End` `Enter` 键盘操作
+- **搜索**：`Ctrl K` 聚焦搜索框，搜索应用、分类、分组名与文件夹名；`Esc` 或向下键进入列表
+- **分组排序**：按住分组标题栏（非右侧按钮区域）上下拖动即可调整分组先后顺序；拖动时原分组标题变淡、显示跟随鼠标的浮动标题与目标位置插入指示条，松手后生效；纯点击不拖动仍切换分组展开/折叠，分组顺序保存在配置 `groups` 数组顺序中持久记忆
+- **添加分组**：底部状态栏右侧“添加分组”图标 → 填写分组名称并选择映射目录（目录选择使用系统文件夹对话框）；若选择目录时分组名称未填写，自动填入目录名称（提交时名称仍为空且目录有效也会取目录名称），已填写名称则保留不覆盖；校验空名称（目录为空时）、同名分组（含默认名称）、空目录、不存在的目录；点击空白处不会关闭弹窗，需点击“取消”或关闭按钮；提交后弹窗立即关闭，映射目录在后台线程扫描（快捷方式较多时不会阻塞界面），扫描完成后应用与文件夹自动显示
+- **删除分组**：分组标题悬停后显示删除按钮，点击弹出确认层；确认后仅把分组从配置与工作台移出，不改动映射目录及其中文件，并同步更新目录监听与空状态
+- **目录映射模型**
+  - 每个分组独立映射一个目录，没有根目录
+  - 扫描映射目录**第一层**：所有可见文件都会显示（`.lnk` / `.url` 解析目标与图标，`.exe` 作为程序，其余文件按扩展名显示系统关联图标与“`<扩展名> 文件`”，双击按系统默认关联打开）；子目录作为文件夹条目（不内置文件浏览）
+  - `QFileSystemWatcher` 监听映射目录，目录内容变化后自动重新扫描界面
+  - 已有分组不提供修改名称或映射目录的入口（按需求只新增、不修改）
+- **Windows 集成**
+  - `IShellLinkW` / `IPersistFile` 解析 `.lnk` 目标、参数、工作目录
+  - `IShellItemImageFactory` 提取真实应用图标，按“文件路径 + 修改时间 + 大小”缓存在内存和 `%LOCALAPPDATA%\MyDesk\icons`；快捷方式解析结果与图标透明度判定同样有内存缓存，重复扫描时直接复用；缓存会校验快捷方式文件本身及目标/图标源的时间戳，快捷方式被编辑后自动重新提取图标
+  - `ShellExecuteW` 启动应用、打开文件夹
+  - 系统托盘：单击切换显示/隐藏，右键菜单可显示主窗口、打开配置目录或退出；首次关闭到托盘会有气泡提示；主窗口以 `WS_EX_TOOLWINDOW` 创建，不在任务栏显示图标，仅通过托盘访问
+  - 命名互斥量实现单实例：再次启动会把已有窗口带到前台
+- **空状态**：首次运行无分组时的引导、搜索无结果、新建空分组提示与失效映射目录提示
+
+## 构建
+
+环境要求：
+
+- Qt 5.15.2（`D:\Qt\5.15.2\msvc2019_64`）
+- Visual Studio 2019 Build Tools（MSVC 14.29）与 Windows SDK
+- CMake 3.16+
+
+```powershell
+cmake -S . -B build -G "Visual Studio 16 2019" -A x64 -DCMAKE_PREFIX_PATH="D:/Qt/5.15.2/msvc2019_64"
+cmake --build build --config Release
+```
+
+产物：
+
+- `build\Release\MyDesk.exe`
+- `build\Release\MyDeskTests.exe`（后端测试）
+- `build\Release\MyDeskUiTests.exe`（界面交互测试）
+
+直接运行构建产物时需要让 Qt 的 `bin` 在 `PATH` 中，或使用下面已部署好的 `dist\`：
+
+```powershell
+$env:PATH = "D:\Qt\5.15.2\msvc2019_64\bin;$env:PATH"
+.\build\Release\MyDesk.exe
+```
+
+## 运行
+
+直接双击以下任一位置：
+
+- `dist\MyDesk.exe`（推荐，独立便携目录）
+- 或在 Qt Creator 13 中打开 `CMakeLists.txt`，选择 `Desktop Qt 5.15.2 MSVC2019 64bit` 套件运行
+
+首次正式运行读取 `%APPDATA%\MyDesk\config.json`。当前机器已放入一份指向 `sample-data` 的演示配置，因此直接运行即可看到“工作常用 / 创意设计 / 开发工具 / 沟通协作 / 影音娱乐”五个分组。要回到首次运行空状态，删除该配置文件（或通过“设置 → 打开配置目录”找到它）。
+
+## 部署（dist）
+
+`dist/` 已按最小集合部署，不包含 SoftKeyboard、图片格式插件、SVG 模块等无关文件：
+
+```
+dist/
+├─ MyDesk.exe                 328 KB
+├─ qt.conf                    Prefix = . / Plugins = .
+├─ Qt5Core.dll / Qt5Gui.dll / Qt5Widgets.dll
+├─ libEGL.dll / libGLESv2.dll （Qt5Gui 的 ANGLE 依赖）
+├─ platforms/qwindows.dll
+└─ styles/qwindowsvistastyle.dll
+```
+
+注意：本机 Qt 5.15.2 下直接运行 `windeployqt` 会补丁 `Qt5Core.dll` 等文件，导致部署版启动报 `0xC0000139`。当前 `dist/` 使用的是**未打补丁的原始 Qt DLL + `qt.conf`**，已验证可脱离 `PATH` 直接运行。重新部署时按同样方式从 `D:\Qt\5.15.2\msvc2019_64\bin` 与 `plugins` 复制文件即可。
+
+目标机器需要 Microsoft Visual C++ 2015–2022 Redistributable (x64)（开发机已安装）。
+
+## 实测数据（本机 Release）
+
+| 项目 | 结果 |
+|---|---|
+| 可执行文件 | 约 307 KB |
+| 部署目录（未压缩） | 约 22.77 MiB（23,876,015 字节） |
+| 部署目录 zip（最优压缩） | 约 9.97 MiB（10,453,409 字节） |
+| 运行内存（含托盘，启动 4 秒后） | 工作集 42.7 MiB / 私有 18.5 MiB |
+| 进程数 / 线程数 | 1 / 约 14 |
+| 单实例 | 第二次启动约 0.1 秒内退出，原进程保留 |
+
+内存随界面内容与系统环境会有波动；以上是当前演示配置下的实测值。
+
+## 测试
+
+```powershell
+# 后端：配置读写、目录扫描、.lnk/.url 解析、图标提取、ShellExecute 启动
+$env:PATH = "D:\Qt\5.15.2\msvc2019_64\bin;$env:PATH"
+$env:QT_QPA_PLATFORM = "offscreen"
+.\build\Release\MyDeskTests.exe
+
+# 界面：真实 MainWindow / AppListView / 添加分组弹窗的鼠标、键盘交互
+$env:PATH = "D:\Qt\5.15.2\msvc2019_64\bin;$env:PATH"
+Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+.\build\Release\MyDeskUiTests.exe
+```
+
+最近一次结果：`MyDeskTests` 55 通过 / 0 失败；`MyDeskUiTests` 94 通过 / 0 失败。
+
+界面交互测试覆盖：
+
+- 列表与网格中的双击启动 / 打开文件夹坐标命中
+- 网格流式布局：窗口加宽到 500px 变为 5 列、缩窄到 380px 仍为 4 列（90px 单元格占满宽度），图标换行后命中坐标同步更新
+- 分组折叠、打开分组目录、删除分组标题按钮命中
+- 搜索计数、`Esc` 清空搜索、无分组空状态绘制
+- 分组标题栏右侧视图切换按分组独立切换并写入配置，其余分组不受影响
+- 添加分组弹窗的空名称、重名、目录不存在校验与路径规范化；点击空白处不关闭、点击“取消”直接关闭
+- 通过搜索框右侧的添加分组图标在真实 `MainWindow` 中添加分组并写入配置文件，新增分组的目录扫描在后台线程完成并刷新列表
+- 删除确认层的取消 / 确认行为，以及 `MainWindow` 删除分组后配置、视图与映射目录状态
+- 原生窗口四边 / 四角缩放命中（`WM_NCHITTEST`）与内置最小尺寸约束（`WM_GETMINMAXINFO` 与 Qt 下限）
+- 窗口拖动约束在屏幕工作区内、左 / 右下边缘吸附、拖到顶部收纳并保留触发条、悬停触发条下滑展开、离开窗口上滑收纳与重新触发
+
+## 截图模式（开发 / 取证用）
+
+`MyDesk.exe` 支持一组不显示在界面上的命令行参数，便于离屏或脚本取图：
+
+```powershell
+.\dist\MyDesk.exe --config sample-data\config.json --screenshot out.png --height 820
+.\dist\MyDesk.exe --config sample-data\config.json --view grid --screenshot grid.png
+.\dist\MyDesk.exe --config sample-data\config.json --search "设计" --screenshot search.png
+.\dist\MyDesk.exe --config sample-data\config.json --modal --screenshot modal.png
+```
+
+| 参数 | 说明 |
+|---|---|
+| `--config <path>` | 指定配置文件（不使用 `%APPDATA%` 默认路径） |
+| `--screenshot <file>` | 渲染客户端窗口到 PNG 后退出（不创建托盘、不占用单实例锁；PNG 不含系统窗口阴影） |
+| `--view list\|grid` | 截图时临时切换所有分组视图（不写回配置） |
+| `--search <text>` | 截图时预填搜索 |
+| `--modal` | 截图时打开“添加分组”弹窗 |
+| `--select <name>` | 截图时选中指定名称的应用 |
+| `--height <px>` | 截图时覆盖窗口高度 |
+| `--no-tray` | 禁用托盘图标 |
+| `--allow-multiple` | 调试用：跳过单实例检测，可同时运行多个测试实例 |
+
+`--screenshot` 需要系统桌面会话（使用默认 Windows 平台插件与 GDI ClearType 字体引擎）；`QT_QPA_PLATFORM=offscreen` 下 Qt 读不到系统字体，中文不会显示，仅适合作后端测试。
+
+## 工程结构
+
+```
+src/
+├─ main.cpp              入口、命令行、单实例互斥量
+├─ mainwindow.h/.cpp     主窗口装配、主题、交互、托盘、目录监听、配置保存
+├─ chrome.h/.cpp         标题栏、搜索框、底部状态栏
+├─ addgroupoverlay.h/.cpp 添加分组弹窗（窗口内覆盖层 + 校验 + 目录选择）
+├─ confirmoverlay.h/.cpp 删除分组确认层（窗口内覆盖层 + 危险操作确认）
+├─ applistview.h/.cpp    列表/网格自绘视图：分组抽屉、吸顶标题、滚动、键盘与鼠标交互
+├─ appstate.h/.cpp       数据模型、JSON 配置、目录扫描、.lnk/.url 解析、图标缓存、ShellExecute
+├─ icondraw.h/.cpp       全部界面图标的矢量绘制（无 SVG/图片依赖）
+├─ theme.h               浅色颜色表与字体辅助
+└─ tests.cpp / ui_tests.cpp 后端与界面自动化测试
+sample-data/             真实快捷方式复制的演示分组目录 + config.json
+resources/               app.ico / app.rc.in（Windows 图标与版本信息）
+index.html/styles.css/app.js  HTML 界面原型
+dist/                    可直接运行的部署目录
+```
+
+## 配置格式
+
+`%APPDATA%\MyDesk\config.json`：
+
+```json
+{
+  "version": 1,
+  "view": "list",
+  "pinned": false,
+  "groups": [
+    { "id": "g-work", "name": "工作常用", "path": "D:\\MydeskApps\\工作常用", "expanded": true }
+  ]
+}
+```
+
+- 每个分组的列表 / 网格视图（`groups[].view`）、折叠状态、新增分组都会写回配置；根级 `view` 作为新分组与搜索结果分区的默认视图；扫描到的应用与文件夹不写入配置
+- 收藏与最近使用功能已移除；旧配置里遗留的 `favorites` / `recent` 字段读取时忽略，下次保存会自动清理
+
+## 已知边界
+
+- 仅扫描每个分组映射目录的第一层；更深层目录只显示文件夹条目，双击交给系统资源管理器，不做内嵌浏览
+- 显示映射目录下第一层的全部可见文件（含 `.bat` / `.cmd` / `.msi` / 文档等任意类型）；隐藏文件与系统文件不显示；未关联扩展名的文件双击时由 Windows 提示选择打开方式
+- 不修改映射目录中的任何文件，不在应用内移动或删除文件
+- 按需求，已有分组不提供改名或更换映射目录的入口；删除分组只移出工作台配置，不会删除映射目录及其中文件
+- 图标缓存只增不减；目标程序升级导致图标变化时会按修改时间生成新缓存
+- `sample-data` 中的 `.lnk` 来自本机开始菜单，演示配置使用绝对路径，移动工作区目录后需要更新演示配置
+- Windows 10 下窗口为直角边缘：实测自绘透明圆角窗口会失去原生阴影，而 `SetWindowRgn` 圆角区域同样会让 DWM 阴影消失，因此优先保留原生阴影与不透明窗口的文字清晰度
+- 尚未包含：开机自启、全局快捷键、自定义窗口高度记忆、自动更新、安装包与代码签名

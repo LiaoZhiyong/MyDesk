@@ -1,0 +1,109 @@
+#include "mainwindow.h"
+#include "theme.h"
+
+#include <QApplication>
+#include <QCommandLineOption>
+#include <QCommandLineParser>
+#include <QDir>
+#include <QTimer>
+
+#include <windows.h>
+
+int main(int argc, char *argv[])
+{
+    // Font rendering is chosen by scale in Theme::applyFontRendering(): GDI ClearType
+    // with full hinting at integer DPI scales (100%) and DirectWrite at fractional scales (125%).
+    // QT_QPA_PLATFORM=windows:fontengine=freetype still overrides for comparison.
+
+    QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+    QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+
+    QApplication app(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("MyDesk"));
+    QCoreApplication::setOrganizationName(QStringLiteral("MyDesk"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("MyDesk - 目录映射式桌面应用启动器"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+
+    QCommandLineOption configOpt(QStringLiteral("config"), QStringLiteral("配置文件路径"), QStringLiteral("path"));
+    QCommandLineOption screenshotOpt(QStringLiteral("screenshot"), QStringLiteral("保存窗口截图后退出（用于界面验证）"), QStringLiteral("file"));
+    QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("视图：list|grid"), QStringLiteral("view"), QStringLiteral("list"));
+    QCommandLineOption searchOpt(QStringLiteral("search"), QStringLiteral("预填搜索词"), QStringLiteral("text"));
+    QCommandLineOption modalOpt(QStringLiteral("modal"), QStringLiteral("打开添加分组弹窗"));
+    QCommandLineOption selectOpt(QStringLiteral("select"), QStringLiteral("按名称选中应用"), QStringLiteral("name"));
+    QCommandLineOption heightOpt(QStringLiteral("height"), QStringLiteral("覆盖窗口高度（像素，用于截图）"), QStringLiteral("px"));
+    QCommandLineOption noTrayOpt(QStringLiteral("no-tray"), QStringLiteral("禁用托盘图标"));
+    QCommandLineOption allowMultipleOpt(QStringLiteral("allow-multiple"), QStringLiteral("调试用：跳过单实例检测"));
+
+    parser.addOption(configOpt);
+    parser.addOption(screenshotOpt);
+    parser.addOption(viewOpt);
+    parser.addOption(searchOpt);
+    parser.addOption(modalOpt);
+    parser.addOption(selectOpt);
+    parser.addOption(heightOpt);
+    parser.addOption(noTrayOpt);
+    parser.addOption(allowMultipleOpt);
+    parser.process(app);
+
+    const bool captureMode = parser.isSet(screenshotOpt);
+    const bool enableTray = !parser.isSet(noTrayOpt) && !captureMode;
+    const QString configPath = parser.isSet(configOpt) ? parser.value(configOpt) : Backend::defaultConfigPath();
+
+    app.setQuitOnLastWindowClosed(!enableTray);
+
+    // Single instance via a named mutex. A second launch brings the existing window back.
+    HANDLE instanceMutex = nullptr;
+    if (!captureMode && !parser.isSet(allowMultipleOpt)) {
+        instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\MyDeskSingleInstance-v1");
+        if (instanceMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+            HWND existing = FindWindowW(nullptr, L"MyDesk \u00b7 \u684c\u9762\u62bd\u5c49");
+            if (existing) {
+                ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
+                SetForegroundWindow(existing);
+            }
+            CloseHandle(instanceMutex);
+            return 0;
+        }
+    }
+
+    MainWindow window(configPath, enableTray);
+
+    if (captureMode && parser.isSet(heightOpt)) {
+        bool ok = false;
+        const int customHeight = parser.value(heightOpt).toInt(&ok);
+        if (ok) window.setCardSize(420, qBound(560, customHeight, 920));
+    }
+
+    window.show();
+
+    if (captureMode) {
+        if (parser.isSet(viewOpt)) {
+            window.devSetViewMode(parser.value(viewOpt).toLower() == QStringLiteral("grid") ? ViewMode::Grid : ViewMode::List);
+        }
+        if (parser.isSet(searchOpt)) {
+            window.devSetSearch(parser.value(searchOpt));
+        }
+        if (parser.isSet(selectOpt)) {
+            window.devSelectAppByName(parser.value(selectOpt));
+        }
+        if (parser.isSet(modalOpt)) {
+            window.devOpenAddGroup();
+        }
+
+        const QString output = parser.value(screenshotOpt);
+        QTimer::singleShot(450, &app, [&window, output]() {
+            QCoreApplication::processEvents();
+            const QPixmap shot = window.grab();
+            shot.save(output, "PNG");
+            QCoreApplication::quit();
+        });
+    }
+
+    const int result = app.exec();
+    if (instanceMutex) CloseHandle(instanceMutex);
+    return result;
+}

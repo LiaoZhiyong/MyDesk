@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "view": "list",
+  "pinned": false,
+  "groups": [
+    {
+      "id": "g-work",
+      "name": "工作常用",
+      "path": "D:\\Workspace\\mydesk\\sample-data\\工作常用",
+      "expanded": true
+    },
+    {
+      "id": "g-design",
+      "name": "创意设计",
+      "path": "D:\\Workspace\\mydesk\\sample-data\\创意设计",
+      "expanded": true
+    },
+    {
+      "id": "g-dev",
+      "name": "开发工具",
+      "path": "D:\\Workspace\\mydesk\\sample-data\\开发工具",
+      "expanded": true
+    },
+    {
+      "id": "g-comm",
+      "name": "沟通协作",
+      "path": "D:\\Workspace\\mydesk\\sample-data\\沟通协作",
+      "expanded": true
+    },
+    {
+      "id": "g-media",
+      "name": "影音娱乐",
+      "path": "D:\\Workspace\\mydesk\\sample-data\\影音娱乐",
+      "expanded": true
+    }
+  ]
+}
