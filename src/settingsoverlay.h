@@ -33,12 +33,14 @@ signals:
     void closed();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
     void applyTheme();
+    void focusNextChildInOverlay(bool forward);
     void refreshFontsInternal();
     void emitCurrentSettings();
     void resetToDefaults();

@@ -12,13 +12,17 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QCursor>
+#include <QDateTime>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
@@ -26,6 +30,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QScreen>
+#include <QSettings>
 #include <QSet>
 #include <QShortcut>
 #include <QShowEvent>
@@ -36,6 +41,10 @@
 #include <QToolButton>
 #include <QTimer>
 #include <QVariantAnimation>
+#include <QWindow>
+
+#include <atomic>
+#include <memory>
 
 #include <windows.h>
 #include <windowsx.h>
@@ -76,11 +85,36 @@ int hitTestResize(HWND hwnd, LPARAM lParam, qreal dpr)
     if (onBottom) return HTBOTTOM;
     return HTCLIENT;
 }
+
+bool backupUnreadableConfig(const QString &sourcePath, QString *backupPath, QString *error)
+{
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
+    QString candidate = sourcePath + QStringLiteral(".corrupt-") + stamp + QStringLiteral(".bak");
+    for (int i = 1; QFileInfo::exists(candidate); ++i)
+        candidate = sourcePath + QStringLiteral(".corrupt-") + stamp + QStringLiteral("-") +
+                    QString::number(i) + QStringLiteral(".bak");
+    if (!QFile::copy(sourcePath, candidate)) {
+        if (error) *error = QStringLiteral("无法备份原配置文件：%1").arg(sourcePath);
+        return false;
+    }
+    if (backupPath) *backupPath = candidate;
+    return true;
 }
+
+QString settingsRunKeyPath()
+{
+    return QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+}
+}
+
+struct MainWindow::ScanContext {
+    std::atomic_bool cancelled{false};
+};
 
 MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *parent)
     : QWidget(parent)
     , m_enableTray(enableTray)
+    , m_scanContext(std::make_shared<ScanContext>())
 {
     setWindowTitle(QStringLiteral("MyDesk · 桌面抽屉"));
     setWindowIcon(makeBrandIcon());
@@ -93,8 +127,22 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
                              : QDir::cleanPath(QFileInfo(configPath.trimmed()).absoluteFilePath());
 
     setupUi();
+    // Create the native HWND before any initial directory scan so a second launch can find it.
+    prepareNativeWindow();
 
-    Backend::loadConfig(m_state);
+    QString loadError;
+    const Backend::LoadResult loadResult = Backend::loadConfig(m_state, &loadError);
+    if (loadResult == Backend::LoadResult::Error) {
+        QString backupPath;
+        QString backupError;
+        const bool backedUp = backupUnreadableConfig(m_state.configPath, &backupPath, &backupError);
+        m_configWriteProtected = !backedUp;
+        setConfigWarning(
+            backedUp ? QStringLiteral("配置损坏：原文件已备份，后续修改可正常保存")
+                     : QStringLiteral("配置损坏且无法备份：已保护原文件不被覆盖"),
+            loadError + QLatin1Char('\n') +
+                (backedUp ? QStringLiteral("原配置备份：%1").arg(backupPath) : backupError));
+    }
     Backend::scanAllGroups(m_state);
 
     QScreen *screen = QGuiApplication::primaryScreen();
@@ -105,8 +153,8 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
                          avail.y() + (avail.height() - m_desiredHeight) / 2);
     resize(m_desiredWidth, m_desiredHeight);
 
-    prepareNativeWindow();
     applyAppearance();
+    applyAlwaysOnTop(m_state.pinned);
 
     refreshAll();
     setupTray();
@@ -115,10 +163,21 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
 
 MainWindow::~MainWindow()
 {
+    if (m_scanContext) m_scanContext->cancelled.store(true);
     for (QThread *thread : m_scanThreads) {
         if (!thread) continue;
-        if (thread->isRunning()) thread->wait();
-        delete thread;
+        if (thread->isRunning()) thread->wait(3000);
+    }
+    for (QThread *thread : m_scanThreads) {
+        if (!thread) continue;
+        if (!thread->isRunning()) {
+            delete thread;
+        } else {
+            // Never delete a running QThread. The worker checks m_scanContext and posts
+            // no result after cancellation; let process teardown reclaim a stuck worker.
+            disconnect(thread, nullptr, this, nullptr);
+            connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        }
     }
     m_scanThreads.clear();
     if (m_tray) m_tray->hide();
@@ -156,6 +215,9 @@ void MainWindow::setupUi()
     connect(m_bottomBar->addGroupButton(), &QToolButton::clicked, this, &MainWindow::onAddGroupClicked);
     connect(m_settingsOverlay, &SettingsOverlay::settingsChanged, this, &MainWindow::onSettingsChanged);
     connect(m_settingsOverlay, &SettingsOverlay::launchAtLoginRequested, this, &MainWindow::onLaunchAtLoginRequested);
+    connect(m_overlay, &AddGroupOverlay::closed, this, &MainWindow::onOverlayClosed);
+    connect(m_confirm, &ConfirmOverlay::closed, this, &MainWindow::onOverlayClosed);
+    connect(m_settingsOverlay, &SettingsOverlay::closed, this, &MainWindow::onOverlayClosed);
 
     m_escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     m_escapeShortcut->setContext(Qt::WindowShortcut);
@@ -182,7 +244,17 @@ void MainWindow::setupUi()
 
 void MainWindow::setupTray()
 {
-    if (!m_enableTray || !QSystemTrayIcon::isSystemTrayAvailable()) return;
+    if (m_tray) return;
+    if (!m_enableTray || !QSystemTrayIcon::isSystemTrayAvailable()) {
+        if (m_enableTray && !m_quitting && m_trayRetryCount < 12) {
+            ++m_trayRetryCount;
+            QTimer::singleShot(5000, this, [this]() {
+                if (!m_tray && !m_quitting) setupTray();
+            });
+        }
+        return;
+    }
+    m_trayRetryCount = 0;
 
     m_tray = new QSystemTrayIcon(makeBrandIcon(), this);
     m_tray->setToolTip(QStringLiteral("MyDesk · 桌面抽屉"));
@@ -194,16 +266,21 @@ void MainWindow::setupTray()
     QAction *quitAction = m_trayMenu->addAction(QStringLiteral("退出 MyDesk"));
     connect(showAction, &QAction::triggered, this, &MainWindow::showWindowFromTray);
     connect(openConfigAction, &QAction::triggered, this, [this]() {
-        Backend::openConfigDirectory(m_state);
+        QString error;
+        if (!Backend::openConfigDirectory(m_state, &error)) {
+            showWindowFromTray();
+            showTransientStatus(error);
+        }
     });
     connect(quitAction, &QAction::triggered, this, [this]() {
         m_quitting = true;
+        if (m_scanContext) m_scanContext->cancelled.store(true);
         if (m_tray) m_tray->hide();
         qApp->quit();
     });
     m_tray->setContextMenu(m_trayMenu);
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+        if (reason == QSystemTrayIcon::Trigger) {
             if (isVisible() && !isMinimized()) hide();
             else showWindowFromTray();
         }
@@ -220,23 +297,76 @@ void MainWindow::setupWatchers()
         m_watchTimer->setInterval(350);
         connect(m_watchTimer, &QTimer::timeout, this, &MainWindow::onWatcherTriggered);
         connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &) {
-            if (m_watchTimer) m_watchTimer->start();
+            // Throttle instead of restarting on every event: a continuously changing
+            // directory must still refresh periodically.
+            if (m_watchTimer && !m_watchTimer->isActive()) m_watchTimer->start();
         });
     }
 
-    const QStringList old = m_watcher->directories();
-    if (!old.isEmpty()) m_watcher->removePaths(old);
-    for (const Group &group : m_state.groups) {
-        if (group.path.isEmpty() || !QDir(group.path).exists()) continue;
-        if (!m_watcher->directories().contains(group.path)) m_watcher->addPath(group.path);
+    if (!m_watchHealthTimer) {
+        m_watchHealthTimer = new QTimer(this);
+        m_watchHealthTimer->setInterval(2000);
+        connect(m_watchHealthTimer, &QTimer::timeout, this, [this]() {
+            // Local-drive fallback only: catching a rare missed OS notification without
+            // polling offline UNC network shares on the GUI thread.
+            for (const Group &group : m_state.groups) {
+                const QString native = QDir::toNativeSeparators(group.path);
+                if (group.path.isEmpty() || native.startsWith(QStringLiteral("\\\\"))) continue;
+                if (!group.scanning && group.exists != QDir(group.path).exists()) {
+                    onWatcherTriggered();
+                    return;
+                }
+            }
+        });
+        m_watchHealthTimer->start();
     }
+
+    QStringList desired;
+    for (const Group &group : m_state.groups) {
+        if (group.path.trimmed().isEmpty()) continue;
+        // For a temporarily missing directory (USB/network share/deleted folder), watch
+        // its nearest existing parent so recreation triggers a refresh and re-watch.
+        QString candidate = QDir::cleanPath(QDir(group.path).absolutePath());
+        while (!candidate.isEmpty() && !QDir(candidate).exists()) {
+            const QString parent = QFileInfo(candidate).absolutePath();
+            if (parent == candidate) break;
+            candidate = parent;
+        }
+        if (candidate.isEmpty() || !QDir(candidate).exists()) continue;
+        const QString nativePath = QDir::toNativeSeparators(candidate);
+        if (!desired.contains(nativePath, Qt::CaseInsensitive)) desired.append(nativePath);
+    }
+
+    const QStringList current = m_watcher->directories();
+    QStringList toRemove;
+    for (const QString &path : current) {
+        bool keep = false;
+        for (const QString &d : desired) {
+            if (d.compare(path, Qt::CaseInsensitive) == 0) { keep = true; break; }
+        }
+        if (!keep) toRemove.append(path);
+    }
+    QStringList toAdd;
+    for (const QString &path : desired) {
+        bool present = false;
+        for (const QString &c : current) {
+            if (c.compare(path, Qt::CaseInsensitive) == 0) { present = true; break; }
+        }
+        if (!present) toAdd.append(path);
+    }
+    if (!toRemove.isEmpty()) m_watcher->removePaths(toRemove);
+    if (!toAdd.isEmpty()) m_watcher->addPaths(toAdd);
 }
 
 void MainWindow::onWatcherTriggered()
 {
-    Backend::scanAllGroups(m_state);
-    refreshAll();
     setupWatchers();
+    QStringList ids;
+    for (const Group &group : m_state.groups) {
+        if (!group.path.trimmed().isEmpty()) ids.append(group.id);
+    }
+    for (const QString &id : ids) startGroupScan(id, false);
+    refreshAll();
 }
 
 bool MainWindow::anyOverlayOpen() const
@@ -244,6 +374,35 @@ bool MainWindow::anyOverlayOpen() const
     return (m_overlay && m_overlay->isOpen())
         || (m_confirm && m_confirm->isOpen())
         || (m_settingsOverlay && m_settingsOverlay->isOpen());
+}
+
+void MainWindow::onOverlayOpened()
+{
+    if (m_listView) m_listView->clearDoubleClickState();
+    if (m_titleBar) m_titleBar->setEnabled(false);
+    if (m_searchBox) m_searchBox->setEnabled(false);
+    if (m_listView) m_listView->setEnabled(false);
+    if (m_bottomBar) m_bottomBar->setEnabled(false);
+}
+
+void MainWindow::onOverlayClosed()
+{
+    if (anyOverlayOpen()) return;
+    if (m_titleBar) m_titleBar->setEnabled(true);
+    if (m_searchBox) m_searchBox->setEnabled(true);
+    if (m_listView) m_listView->setEnabled(true);
+    if (m_bottomBar) m_bottomBar->setEnabled(true);
+    if (m_listView) m_listView->clearDoubleClickState();
+
+    // If anything changed the search edit while an overlay was open, reconcile the query.
+    const QString text = m_searchBox ? m_searchBox->edit()->text() : QString();
+    if (text.trimmed() != m_query) {
+        m_query = text.trimmed();
+        if (m_searchBox) m_searchBox->updateStateForText(!text.isEmpty());
+    }
+    refreshAll();
+    if (m_listView && isVisible() && !m_quitting)
+        m_listView->setFocus(Qt::OtherFocusReason);
 }
 
 void MainWindow::applyAppearance()
@@ -258,9 +417,43 @@ void MainWindow::applyAppearance()
     m_listView->configure(m_query);
 }
 
+void MainWindow::setConfigWarning(const QString &shortText, const QString &detail)
+{
+    m_configWarning = shortText;
+    m_configWarningDetail = detail.isEmpty() ? shortText : detail;
+    if (m_bottomBar) m_bottomBar->setToolTip(m_configWarningDetail);
+    updateChrome();
+}
+
+void MainWindow::showTransientStatus(const QString &message)
+{
+    m_statusNotice = message;
+    const int serial = ++m_noticeSerial;
+    if (m_bottomBar) m_bottomBar->setToolTip(message);
+    updateChrome();
+    QTimer::singleShot(5000, this, [this, serial, message]() {
+        if (serial != m_noticeSerial || m_statusNotice != message) return;
+        m_statusNotice.clear();
+        m_bottomBar->setToolTip(QString());
+        updateChrome();
+    });
+}
+
 void MainWindow::saveState()
 {
-    Backend::saveConfig(m_state);
+    if (m_configWriteProtected) {
+        updateChrome();
+        return;
+    }
+    QString error;
+    if (!Backend::saveConfig(m_state, &error)) {
+        setConfigWarning(QStringLiteral("配置保存失败：本次更改未写入磁盘"), error);
+        return;
+    }
+    m_configWarning.clear();
+    m_configWarningDetail.clear();
+    if (m_bottomBar) m_bottomBar->setToolTip(QString());
+    updateChrome();
 }
 
 void MainWindow::refreshAll()
@@ -272,6 +465,22 @@ void MainWindow::refreshAll()
 
 void MainWindow::updateChrome()
 {
+    if (m_bottomBar) {
+        QLabel *label = m_bottomBar->findChild<QLabel *>(QStringLiteral("statusText"));
+        if (!m_configWarning.isEmpty()) {
+            m_bottomBar->setStatus(m_configWarning);
+            if (label) label->setToolTip(m_configWarningDetail);
+            return;
+        }
+        if (!m_statusNotice.isEmpty()) {
+            m_bottomBar->setStatus(m_statusNotice);
+            if (label) label->setToolTip(m_statusNotice);
+            return;
+        }
+        m_bottomBar->setToolTip(QString());
+        if (label) label->setToolTip(QString());
+    }
+
     QSet<QString> seen;
     for (const Group &group : m_state.groups) {
         for (const AppEntry &app : group.apps) seen.insert(app.id);
@@ -285,37 +494,49 @@ void MainWindow::updateChrome()
                                            .arg(m_state.groups.size()));
 }
 
-void MainWindow::startGroupScan(const QString &groupId)
+void MainWindow::startGroupScan(const QString &groupId, bool clearExisting)
 {
     Group snapshot;
     bool found = false;
     for (const Group &group : m_state.groups) {
         if (group.id == groupId) {
+            if (group.scanning) {
+                // One worker per group: remember that newer changes happened while it ran,
+                // then immediately follow up once the current scan is applied.
+                m_rescanRequested.insert(groupId);
+                return;
+            }
             snapshot = group;
             found = true;
             break;
         }
     }
-    if (!found) return;
-    snapshot.exists = false;
+    if (!found) { m_rescanRequested.remove(groupId); return; }
+    m_rescanRequested.remove(groupId);
+    const qint64 generation = ++m_nextScanGeneration;
+    m_scanGeneration.insert(groupId, generation);
     snapshot.scanning = true;
-    snapshot.apps.clear();
-    snapshot.dirs.clear();
     for (Group &group : m_state.groups) {
         if (group.id != groupId) continue;
-        group.exists = false;
         group.scanning = true;
-        group.apps.clear();
-        group.dirs.clear();
+        if (clearExisting) {
+            group.exists = false;
+            group.apps.clear();
+            group.dirs.clear();
+        }
         break;
     }
 
     QPointer<MainWindow> self(this);
-    QThread *thread = QThread::create([self, groupId, snapshot]() mutable {
+    const std::shared_ptr<ScanContext> context = m_scanContext;
+    QThread *thread = QThread::create([context, groupId, snapshot, generation, self]() mutable {
         Backend::scanGroup(snapshot);
-        if (!self) return;
-        QMetaObject::invokeMethod(self.data(), [self, groupId, snapshot]() {
-            if (self) self->applyGroupScan(groupId, snapshot);
+        if (context->cancelled.load()) return;
+        // Invoke on the application (main) thread so QPointer is only dereferenced on
+        // the GUI thread and queued work is dropped once MainWindow is destroyed.
+        QMetaObject::invokeMethod(qApp, [context, groupId, snapshot, generation, self]() {
+            if (context->cancelled.load() || !self) return;
+            self->applyGroupScan(groupId, snapshot, generation);
         }, Qt::QueuedConnection);
     });
     m_scanThreads.append(thread);
@@ -326,8 +547,11 @@ void MainWindow::startGroupScan(const QString &groupId)
     thread->start();
 }
 
-void MainWindow::applyGroupScan(const QString &groupId, const Group &scanned)
+void MainWindow::applyGroupScan(const QString &groupId, const Group &scanned, qint64 generation)
 {
+    if ((m_scanContext && m_scanContext->cancelled.load()) ||
+        m_scanGeneration.value(groupId, -1) != generation)
+        return;
     bool updated = false;
     for (Group &group : m_state.groups) {
         if (group.id != groupId) continue;
@@ -338,9 +562,11 @@ void MainWindow::applyGroupScan(const QString &groupId, const Group &scanned)
         updated = true;
         break;
     }
-    if (!updated) return;
+    if (!updated) { m_rescanRequested.remove(groupId); return; }
     refreshAll();
-    if (m_listView) m_listView->scrollToGroup(groupId);
+    setupWatchers();
+    if (m_rescanRequested.remove(groupId) && m_listView)
+        startGroupScan(groupId, false);
 }
 
 void MainWindow::clearSearchSilently()
@@ -462,6 +688,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
         hideToTray();
         return;
     }
+    // quitOnLastWindowClosed is disabled whenever tray support is requested. If the
+    // tray is unavailable, an accepted close (Alt+F4) must still terminate the app.
+    m_quitting = true;
+    if (m_scanContext) m_scanContext->cancelled.store(true);
+    qApp->setQuitOnLastWindowClosed(true);
     event->accept();
 }
 
@@ -510,13 +741,14 @@ void MainWindow::onAddGroupClicked()
                                        ? m_lastDir
                                        : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
     m_overlay->open();
+    onOverlayOpened();
 }
 
 void MainWindow::onSettingsClicked()
 {
     if (anyOverlayOpen()) return;
-    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize,
-                            Backend::isLaunchAtLoginEnabled());
+    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize, readLaunchAtLoginEnabled());
+    onOverlayOpened();
 }
 
 void MainWindow::onSettingsChanged(const QString &fontFamily, int fontSize)
@@ -527,22 +759,84 @@ void MainWindow::onSettingsChanged(const QString &fontFamily, int fontSize)
     saveState();
 }
 
+QString MainWindow::launchAtLoginCommand() const
+{
+    const QString exe = QDir::toNativeSeparators(
+        QFileInfo(QCoreApplication::applicationFilePath()).absoluteFilePath());
+    QString command = QStringLiteral("\"%1\"").arg(exe);
+
+    QString appData = qEnvironmentVariable("APPDATA");
+    if (appData.isEmpty()) appData = QDir::homePath();
+    const QString profileDefault = QDir::cleanPath(
+        QDir(appData).filePath(QStringLiteral("MyDesk/config.json")));
+    const QString currentConfig = QDir::cleanPath(QFileInfo(m_state.configPath).absoluteFilePath());
+    if (currentConfig.compare(profileDefault, Qt::CaseInsensitive) != 0) {
+        command += QStringLiteral(" --config \"%1\"")
+                       .arg(QDir::toNativeSeparators(currentConfig));
+    }
+    return command;
+}
+
+bool MainWindow::readLaunchAtLoginEnabled() const
+{
+    if (m_launchAtLoginValueName.trimmed().isEmpty()) return false;
+    QSettings settings(settingsRunKeyPath(), QSettings::NativeFormat);
+    const QString value = settings.value(m_launchAtLoginValueName).toString().trimmed();
+    if (value.isEmpty()) return false;
+
+    const QString expected = launchAtLoginCommand();
+    const int firstQuoteEnd = expected.indexOf(QLatin1Char('"'), 1);
+    const QString expectedExe = expected.mid(1, firstQuoteEnd - 1);
+    QString actualExe;
+    if (value.startsWith(QLatin1Char('"'))) {
+        const int end = value.indexOf(QLatin1Char('"'), 1);
+        if (end > 1) actualExe = value.mid(1, end - 1);
+    } else {
+        actualExe = value.section(QLatin1Char(' '), 0, 0);
+    }
+    if (QDir::cleanPath(QDir::fromNativeSeparators(actualExe)).compare(
+            QDir::cleanPath(QDir::fromNativeSeparators(expectedExe)), Qt::CaseInsensitive) != 0)
+        return false;
+
+    const QString expectedArgs = expected.mid(firstQuoteEnd + 1).trimmed();
+    if (!expectedArgs.isEmpty() && !value.toLower().contains(expectedArgs.toLower()))
+        return false;
+    return true;
+}
+
+bool MainWindow::writeLaunchAtLoginEnabled(bool enabled, QString *error)
+{
+    if (m_launchAtLoginValueName.trimmed().isEmpty()) {
+        if (error) *error = QStringLiteral("开机启动项名称无效。");
+        return false;
+    }
+    QSettings settings(settingsRunKeyPath(), QSettings::NativeFormat);
+    if (enabled) settings.setValue(m_launchAtLoginValueName, launchAtLoginCommand());
+    else settings.remove(m_launchAtLoginValueName);
+    settings.sync();
+    if (settings.status() != QSettings::NoError || readLaunchAtLoginEnabled() != enabled) {
+        if (error) *error = QStringLiteral("无法更新 Windows 启动项，请检查系统权限或安全软件设置。");
+        return false;
+    }
+    return true;
+}
+
 void MainWindow::onLaunchAtLoginRequested(bool enabled)
 {
     QString error;
-    if (Backend::setLaunchAtLoginEnabled(enabled, QString(), QStringLiteral("MyDesk"), &error)) {
+    if (writeLaunchAtLoginEnabled(enabled, &error)) {
         m_settingsOverlay->launchAtLoginCheck()->setToolTip(QString());
         return;
     }
 
-    m_settingsOverlay->setLaunchAtLoginChecked(Backend::isLaunchAtLoginEnabled());
+    m_settingsOverlay->setLaunchAtLoginChecked(readLaunchAtLoginEnabled());
     m_settingsOverlay->launchAtLoginCheck()->setToolTip(error);
     QMessageBox::warning(this, QStringLiteral("开机启动设置失败"), error);
 }
 
 void MainWindow::onGroupSubmitted(const QString &name, const QString &path)
 {
-    m_lastDir = QFileInfo(path).absolutePath();
+    m_lastDir = QDir::cleanPath(path);
     const QString groupId = Backend::createGroup(m_state, name, path);
     saveState();
 
@@ -584,6 +878,7 @@ void MainWindow::onGroupDeleteRequested(const QString &groupId)
         m_confirm->open(QStringLiteral("删除分组？"),
                         QStringLiteral("将「%1」从工作台移出。映射目录和其中的文件不会被删除。").arg(group.name),
                         QStringLiteral("删除分组"));
+        onOverlayOpened();
         return;
     }
 }
@@ -601,7 +896,9 @@ void MainWindow::onGroupDeleteConfirmed()
     }
     if (removedName.isEmpty() || !Backend::removeGroup(m_state, groupId)) return;
 
-    Backend::scanAllGroups(m_state);
+    // Remaining groups already hold their latest items; do not rescan everything on GUI thread.
+    m_scanGeneration.remove(groupId);
+    m_rescanRequested.remove(groupId);
     saveState();
     refreshAll();
     setupWatchers();
@@ -609,15 +906,19 @@ void MainWindow::onGroupDeleteConfirmed()
 
 void MainWindow::onAppActivated(const QString &appId)
 {
+    if (anyOverlayOpen()) return;
     AppEntry *app = Backend::findAppMutable(m_state, appId);
     if (!app) return;
-    Backend::launchEntry(*app);
+    QString error;
+    if (!Backend::launchEntry(*app, &error)) showTransientStatus(error);
 }
 
 void MainWindow::onFolderActivated(const QString &path, const QString &name)
 {
     Q_UNUSED(name);
-    Backend::openFolder(path);
+    if (anyOverlayOpen()) return;
+    QString error;
+    if (!Backend::openFolder(path, &error)) showTransientStatus(error);
 }
 
 void MainWindow::onEmptyAction(const QString &action)
@@ -677,16 +978,17 @@ void MainWindow::prepareNativeWindow()
 
 void MainWindow::applyNativeTargetRect()
 {
-    const qreal dpr = devicePixelRatioF();
-    SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr,
-                 qRound(m_targetPos.x() * dpr), qRound(m_targetPos.y() * dpr),
-                 qRound(m_desiredWidth * dpr), qRound(m_desiredHeight * dpr),
-                 SWP_NOZORDER | SWP_NOACTIVATE);
+    // QWindow geometry is in Qt logical global coordinates and Qt maps it to native
+    // pixels using the target screen's scale factor (handles mixed-DPI monitors).
+    resize(m_desiredWidth, m_desiredHeight);
+    if (windowHandle()) windowHandle()->setPosition(m_targetPos);
+    else move(m_targetPos);
 }
 
 void MainWindow::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    applyAlwaysOnTop(m_state.pinned);
     if (!m_nativeGeometryApplied) {
         m_nativeGeometryApplied = true;
         applyNativeTargetRect();
@@ -739,6 +1041,18 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *r
         }
         if (msg->message == WM_GETMINMAXINFO) {
             auto *mmi = reinterpret_cast<MINMAXINFO *>(msg->lParam);
+            HWND hwnd = reinterpret_cast<HWND>(winId());
+            // Keep maximized size aligned to the monitor work area (not full screen incl. taskbar).
+            MONITORINFO info{};
+            info.cbSize = sizeof(info);
+            HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (monitor && GetMonitorInfoW(monitor, &info)) {
+                mmi->ptMaxPosition.x = info.rcWork.left;
+                mmi->ptMaxPosition.y = info.rcWork.top;
+                mmi->ptMaxSize.x = info.rcWork.right - info.rcWork.left;
+                mmi->ptMaxSize.y = info.rcWork.bottom - info.rcWork.top;
+                mmi->ptMaxTrackSize = mmi->ptMaxSize;
+            }
             const qreal dpr = devicePixelRatioF();
             const int minTrackW = qRound(kMinWindowWidth * dpr);
             const int minTrackH = qRound(kMinWindowHeight * dpr);
@@ -833,20 +1147,14 @@ void MainWindow::startDockTimer()
 
 QPoint MainWindow::currentWindowTopLeft() const
 {
-    RECT wr{};
-    if (GetWindowRect(reinterpret_cast<HWND>(winId()), &wr)) {
-        const qreal dpr = devicePixelRatioF();
-        return QPoint(qRound(wr.left / dpr), qRound(wr.top / dpr));
-    }
+    if (windowHandle()) return windowHandle()->position();
     return frameGeometry().topLeft();
 }
 
 void MainWindow::setWindowTopLeft(const QPoint &topLeft)
 {
-    const qreal dpr = devicePixelRatioF();
-    SetWindowPos(reinterpret_cast<HWND>(winId()), nullptr,
-                 qRound(topLeft.x() * dpr), qRound(topLeft.y() * dpr), 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (windowHandle()) windowHandle()->setPosition(topLeft);
+    else move(topLeft);
 }
 
 QPoint MainWindow::clampToWorkArea(const QPoint &desired, const QRect &avail) const
@@ -1004,7 +1312,7 @@ void MainWindow::revealDockedWindow()
 void MainWindow::pollDock(const QPoint &globalCursor)
 {
     if (m_dockState != DockState::Top || m_dockAnimating || m_draggingWindow) return;
-    if (QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
+    if (QApplication::activeModalWidget() || QApplication::activePopupWidget() || anyOverlayOpen()) return;
 
     if (m_dockCollapsed) {
         const QRect trigger(m_dockX, m_dockAvail.top(), width(), kDockTriggerHeight);
@@ -1081,6 +1389,11 @@ void MainWindow::devWindowDragStart(const QPoint &globalCursor)
 void MainWindow::devWindowDragMove(const QPoint &globalCursor)
 {
     moveWindowDrag(globalCursor);
+}
+
+void MainWindow::setLaunchAtLoginValueName(const QString &valueName)
+{
+    m_launchAtLoginValueName = valueName.trimmed();
 }
 
 void MainWindow::devWindowDragEnd()

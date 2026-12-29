@@ -24,6 +24,7 @@ public:
 
 signals:
     void submitted(const QString &name, const QString &path);
+    void closed();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -59,5 +60,6 @@ private:
 
     QStringList m_existingNames;
     QString m_initialDir;
+    QString m_autoFilledName;
     bool m_open = false;
 };

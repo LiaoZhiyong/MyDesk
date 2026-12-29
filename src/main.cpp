@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QTimer>
 
+#include <cstdio>
+
 #include <windows.h>
 
 int main(int argc, char *argv[])
@@ -89,7 +91,7 @@ int main(int argc, char *argv[])
     if (captureMode && parser.isSet(heightOpt)) {
         bool ok = false;
         const int customHeight = parser.value(heightOpt).toInt(&ok);
-        if (ok) window.setCardSize(420, qBound(560, customHeight, 920));
+        if (ok) window.setCardSize(window.width(), qBound(560, customHeight, 920));
     }
 
     window.show();
@@ -115,8 +117,9 @@ int main(int argc, char *argv[])
         QTimer::singleShot(450, &app, [&window, output]() {
             QCoreApplication::processEvents();
             const QPixmap shot = window.grab();
-            shot.save(output, "PNG");
-            QCoreApplication::quit();
+            const bool saved = shot.save(output, "PNG");
+            if (!saved) std::fprintf(stderr, "Failed to save screenshot: %s\n", output.toUtf8().constData());
+            QCoreApplication::exit(saved ? 0 : 1);
         });
     }
 

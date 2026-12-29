@@ -44,6 +44,11 @@ QString elideText(const QFontMetrics &fm, const QString &text, qreal width)
     return fm.elidedText(text, Qt::ElideRight, qMax(0, static_cast<int>(width)));
 }
 
+qreal twoLineLabelLineH(const QFont &font)
+{
+    return qMax<qreal>(QFontMetrics(font).height(), 16.0);
+}
+
 // Grid captions wrap into at most two top-aligned, horizontally centered lines: wrap when
 // a single line is not wide enough and only elide on the second line when text still overflows.
 void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect,
@@ -52,7 +57,7 @@ void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect,
     if (rect.width() <= 0.0 || text.isEmpty()) return;
     p.setFont(font);
     const QFontMetrics fm(font);
-    const qreal lineH = qMax<qreal>(fm.height(), 16.0);
+    const qreal lineH = twoLineLabelLineH(font);
     const int maxW = static_cast<int>(rect.width());
 
     QTextOption option;
@@ -322,6 +327,7 @@ struct AppListView::Private {
     bool hoverOpen = false;
     bool hoverDelete = false;
     bool hoverView = false;
+    QString pressedRowKey;
     int headerPressSection = -1;
     QPointF headerPressPos;
     QPointF headerDragOffset;
@@ -418,7 +424,7 @@ struct AppListView::Private {
     }
 
     int headerIndexAt(const QPointF &wt, bool *onOpen = nullptr, bool *onDelete = nullptr,
-                      bool *onView = nullptr) const
+                      bool *onView = nullptr, bool respectHover = false) const
     {
         if (onOpen) *onOpen = false;
         if (onDelete) *onDelete = false;
@@ -429,7 +435,7 @@ struct AppListView::Private {
             const qreal hY = headerTop(i);
             const QRectF hr(0, hY, contentWidth, 32);
             if (hr.contains(wt)) {
-                if (s.isGroup) {
+                if (s.isGroup && (!respectHover || hoverSection == i)) {
                     if (onOpen) *onOpen = openButtonRect(hY).contains(wt);
                     if (onDelete) *onDelete = deleteButtonRect(hY).contains(wt);
                     if (onView) *onView = viewButtonRect(hY).contains(wt);
@@ -512,15 +518,69 @@ struct AppListView::Private {
         clampScroll();
     }
 
+    // Shared list-row vertical metrics so layout and painting never drift apart.
+    // At the default 12px font these evaluate to rowH=46, name (5, 20), meta (24, 17).
+    qreal listMetrics(qreal &nameOffset, qreal &nameH, qreal &metaOffset, qreal &metaH) const
+    {
+        if (Theme::fontBaseSize() <= 12) {
+            nameOffset = 5.0;
+            nameH = 20.0;
+            metaOffset = 24.0;
+            metaH = 17.0;
+            return 46.0;
+        }
+        const QFontMetrics nfm(Theme::font(12, QFont::Normal));
+        const QFontMetrics mfm(Theme::font(12, QFont::Normal));
+        nameOffset = 5.0;
+        nameH = qMax<qreal>(20.0, nfm.height() + 4.0);
+        metaOffset = nameOffset + nameH + 1.0;
+        metaH = qMax<qreal>(17.0, mfm.height() + 2.0);
+        return metaOffset + metaH + 5.0;
+    }
+
+    int gridColumns() const
+    {
+        const qreal gapX = 0.0;
+        const qreal minCellW = 90.0;
+        const qreal usableW = qMax(minCellW, contentWidth - 14.0);
+        return qMax(1, static_cast<int>(std::floor((usableW + gapX) / (minCellW + gapX))));
+    }
+
+    qreal gridLabelH() const
+    {
+        if (Theme::fontBaseSize() <= 12) return 38.0;
+        return qMax<qreal>(38.0, 2.0 * twoLineLabelLineH(Theme::font(12, QFont::Normal)) + 4.0);
+    }
+
+    qreal gridCellH() const
+    {
+        if (Theme::fontBaseSize() <= 12) return 100.0;
+        return qMax<qreal>(100.0, 58.0 + gridLabelH() + 4.0);
+    }
+
+    const Section *sectionForKey(const QString &key) const
+    {
+        for (const Section &s : sections)
+            for (const Row &r : s.rows)
+                if (r.key == key) return &s;
+        return nullptr;
+    }
+
     qreal layoutListRows(Section &s, qreal y)
     {
+        qreal nameOffset = 0.0, nameH = 0.0, metaOffset = 0.0, metaH = 0.0;
+        const qreal rowH = listMetrics(nameOffset, nameH, metaOffset, metaH);
+        Q_UNUSED(nameOffset);
+        Q_UNUSED(nameH);
+        Q_UNUSED(metaOffset);
+        Q_UNUSED(metaH);
         y += 3.0;
         for (Row &row : s.rows) {
-            row.rect = QRectF(5.0, y, contentWidth - 10.0, 46.0);
+            row.rect = QRectF(5.0, y, contentWidth - 10.0, rowH);
             row.arrowRect = row.kind == RowKind::Folder
                                 ? QRectF(row.rect.right() - 8.0 - 28.0, row.rect.center().y() - 14.0, 28.0, 28.0)
                                 : QRectF();
-            y += 46.0;
+            y += rowH;
         }
         return y + 4.0;
     }
@@ -530,13 +590,10 @@ struct AppListView::Private {
         // Zero gap between cells horizontally and vertically; outer window margins unchanged.
         const qreal gapX = 0.0;
         const qreal gapY = 0.0;
-        const qreal cellH = 100.0;
+        const qreal cellH = gridCellH();
         const qreal minCellW = 90.0;
-        // Flow columns: fit as many >= 90px cells as the available width allows, then let
-        // the cells share the remaining width evenly. Integer sizes/positions keep icons
-        // on whole pixels at 100% scaling; at the default 380px window this stays 4 x 90px.
         const qreal usableW = qMax(minCellW, contentWidth - 14.0);
-        const int cols = qMax(1, static_cast<int>(std::floor((usableW + gapX) / (minCellW + gapX))));
+        const int cols = gridColumns();
         const qreal totalGap = gapX * (cols - 1);
         const qreal cellW = qMax<qreal>(1.0, std::floor((usableW - totalGap) / cols));
         const qreal totalW = cellW * cols + totalGap;
@@ -761,7 +818,10 @@ void AppListView::Private::measure()
         const qreal cx = contentWidth / 2.0;
         const qreal artSize = 52.0;
         empty.artRect = QRectF(cx - artSize / 2.0, top, artSize, artSize);
-        empty.titleRect = QRectF(cx - 160.0, empty.artRect.bottom() + 12.0, 320.0, 20.0);
+        const QFont titleFont = Theme::font(14, QFont::DemiBold);
+        const qreal titleH = qMax<qreal>(20.0, QFontMetrics(titleFont).height() + 2.0);
+        const qreal titleW = qMin<qreal>(320.0, qMax<qreal>(80.0, contentWidth - 24.0));
+        empty.titleRect = QRectF(cx - titleW / 2.0, empty.artRect.bottom() + 12.0, titleW, titleH);
 
         const QFont descFont = Theme::font(12, QFont::Normal);
         const QFontMetrics dfm(descFont);
@@ -778,6 +838,8 @@ void AppListView::Private::measure()
 
 void AppListView::Private::rebuild()
 {
+    pressedRowKey.clear();
+    QToolTip::hideText();
     buildSections();
     measure();
     ensureSelected();
@@ -1004,8 +1066,10 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
     const QFont metaFont = Theme::font(12, QFont::Normal);
     const QFontMetrics nfm(nameFont);
     const QFontMetrics mfm(metaFont);
+    qreal nameOffset = 0.0, nameH = 0.0, metaOffset = 0.0, metaH = 0.0;
+    listMetrics(nameOffset, nameH, metaOffset, metaH);
 
-    const QRectF nameRect(textX, r.top() + 5.0, textW, 20.0);
+    const QRectF nameRect(textX, r.top() + nameOffset, textW, nameH);
     const QString shownName = elideText(nfm, row.kind == RowKind::App ? row.app.name : row.dir.name, textW);
     p.setFont(nameFont);
     p.setPen(QColor(0, 0, 0, 55));
@@ -1018,7 +1082,7 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
                              : QStringLiteral("文件夹  ·  资源管理器打开");
     p.setFont(metaFont);
     p.setPen(selected ? c.text2 : c.text3);
-    p.drawText(QRectF(textX, r.top() + 24.0, textW, 17.0), Qt::AlignLeft | Qt::AlignVCenter,
+    p.drawText(QRectF(textX, r.top() + metaOffset, textW, metaH), Qt::AlignLeft | Qt::AlignVCenter,
                elideText(mfm, meta, textW));
 
     if (row.kind == RowKind::Folder) {
@@ -1052,8 +1116,9 @@ void AppListView::Private::paintGridRow(QPainter &p, const Theme::Colors &c, con
 
     const QFont nameFont = Theme::font(12, QFont::Normal);
     const qreal nameW = r.width() - 4.0;
+    const qreal labelH = qMax<qreal>(0.0, r.height() - 58.0 - 4.0);
     p.setPen(c.text);
-    drawTwoLineLabel(p, nameFont, QRectF(r.x() + 2.0, r.y() + 58.0, nameW, 38.0),
+    drawTwoLineLabel(p, nameFont, QRectF(r.x() + 2.0, r.y() + 58.0, nameW, labelH),
                      row.kind == RowKind::App ? row.app.name : row.dir.name, c.text);
     p.restore();
 }
@@ -1069,9 +1134,11 @@ void AppListView::Private::paintEmptyState(QPainter &p, const Theme::Colors &c)
              QRectF(empty.artRect.center().x() - 12.0, empty.artRect.center().y() - 12.0, 24.0, 24.0),
              c.accentStrong, 1.7, false);
 
-    p.setFont(Theme::font(14, QFont::DemiBold));
+    const QFont titleFont = Theme::font(14, QFont::DemiBold);
+    p.setFont(titleFont);
     p.setPen(c.text);
-    p.drawText(empty.titleRect, Qt::AlignHCenter | Qt::AlignVCenter, empty.title);
+    p.drawText(empty.titleRect, Qt::AlignHCenter | Qt::AlignVCenter,
+               elideText(QFontMetrics(titleFont), empty.title, empty.titleRect.width()));
 
     p.setFont(Theme::font(12, QFont::Normal));
     p.setPen(c.text2);
@@ -1359,6 +1426,17 @@ int AppListView::visibleRowCount() const
     return d->visibleRows;
 }
 
+void AppListView::clearDoubleClickState()
+{
+    d->pressedRowKey.clear();
+    d->headerPressSection = -1;
+    d->headerDragging = false;
+    d->headerDragSection = -1;
+    d->headerDropIndex = -1;
+    d->draggingThumb = false;
+    update();
+}
+
 void AppListView::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event);
@@ -1418,6 +1496,7 @@ void AppListView::mouseMoveEvent(QMouseEvent *event)
 
 void AppListView::mousePressEvent(QMouseEvent *event)
 {
+    d->pressedRowKey.clear();
     if (event->button() != Qt::LeftButton) {
         QWidget::mousePressEvent(event);
         return;
@@ -1443,7 +1522,7 @@ void AppListView::mousePressEvent(QMouseEvent *event)
     bool onOpen = false;
     bool onDelete = false;
     bool onView = false;
-    const int hi = d->headerIndexAt(wt, &onOpen, &onDelete, &onView);
+    const int hi = d->headerIndexAt(wt, &onOpen, &onDelete, &onView, true);
     if (hi >= 0) {
         const Private::Section &s = d->sections[hi];
         if (s.isGroup) {
@@ -1475,6 +1554,7 @@ void AppListView::mousePressEvent(QMouseEvent *event)
     Private::Row *row = d->rowAt(wt);
     if (!row) return;
     d->selectKey(row->key);
+    d->pressedRowKey = row->key;
 }
 
 void AppListView::mouseReleaseEvent(QMouseEvent *event)
@@ -1513,7 +1593,7 @@ void AppListView::mouseReleaseEvent(QMouseEvent *event)
         d->headerDragging = false;
         d->headerDragSection = -1;
         bool onOpen = false, onDelete = false, onView = false;
-        const int releaseHi = d->headerIndexAt(QPointF(event->pos()), &onOpen, &onDelete, &onView);
+        const int releaseHi = d->headerIndexAt(QPointF(event->pos()), &onOpen, &onDelete, &onView, true);
         if (releaseHi == pressed && pressed < d->sections.size() &&
             d->sections[pressed].isGroup && !onOpen && !onDelete && !onView)
             emit groupToggleRequested(d->sections[pressed].id);
@@ -1525,19 +1605,22 @@ void AppListView::mouseReleaseEvent(QMouseEvent *event)
 
 void AppListView::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    // Consume the pending press key once so a second, unaccompanied DblClick cannot re-fire.
+    const QString pressedKey = d->pressedRowKey;
+    d->pressedRowKey.clear();
     if (event->button() != Qt::LeftButton) {
         QWidget::mouseDoubleClickEvent(event);
         return;
     }
     const QPointF wt(event->pos());
     if (d->empty.mode != Private::EmptyMode::None) return;
+    if (d->thumbVisible && d->thumbHitRect().contains(wt)) return;
 
-    bool onOpen = false;
-    if (d->headerIndexAt(wt, &onOpen) >= 0) return;
+    if (d->headerIndexAt(wt) >= 0) return;
     if (d->emptyGroupBtnAt(wt) >= 0) return;
 
     Private::Row *row = d->rowAt(wt);
-    if (!row) return;
+    if (!row || pressedKey.isEmpty() || row->key != pressedKey) return;
     d->selectKey(row->key);
     Private::Row copy = *row;
     d->activateRow(copy);
@@ -1554,6 +1637,8 @@ void AppListView::enterEvent(QEvent *event)
 void AppListView::leaveEvent(QEvent *event)
 {
     Q_UNUSED(event);
+    QToolTip::hideText();
+    d->pressedRowKey.clear();
     d->pointerInside = false;
     d->hoverRowKey.clear();
     d->hoverSection = -1;
@@ -1569,6 +1654,8 @@ void AppListView::leaveEvent(QEvent *event)
 
 void AppListView::wheelEvent(QWheelEvent *event)
 {
+    d->pressedRowKey.clear();
+    QToolTip::hideText();
     const QPoint pd = event->pixelDelta();
     if (!pd.isNull()) {
         const qreal before = d->scroll;
@@ -1615,20 +1702,47 @@ void AppListView::keyPressEvent(QKeyEvent *event)
     int idx = d->orderedKeys.indexOf(d->selectedKey);
     int next = idx;
 
+    const Private::Section *curSec = d->sectionForKey(d->selectedKey);
+    const bool grid = curSec && curSec->viewMode == ViewMode::Grid && !curSec->rows.isEmpty();
+    int secStart = -1;
+    int secEnd = -1;
+    if (grid) {
+        secStart = d->orderedKeys.indexOf(curSec->rows.first().key);
+        secEnd = secStart >= 0 ? secStart + curSec->rows.size() - 1 : -1;
+    }
+    const bool inSec = grid && secStart >= 0 && idx >= secStart && idx <= secEnd;
+    const int cols = grid ? d->gridColumns() : 1;
+
     switch (event->key()) {
     case Qt::Key_Up:
-        next = idx < 0 ? 0 : qMax(0, idx - 1);
+        if (grid && secStart >= 0) {
+            if (!inSec) next = secStart;
+            else if (idx - secStart >= cols) next = idx - cols;
+            else next = idx; // first grid row: keep current position
+        } else {
+            next = idx < 0 ? 0 : qMax(0, idx - 1);
+        }
         break;
     case Qt::Key_Down:
-        next = idx < 0 ? 0 : qMin(count - 1, idx + 1);
+        if (grid && secStart >= 0) {
+            if (!inSec) next = secStart;
+            else if (idx + cols <= secEnd) next = idx + cols;
+            else next = idx; // target would pass the section's last row: keep current position
+        } else {
+            next = idx < 0 ? 0 : qMin(count - 1, idx + 1);
+        }
         break;
     case Qt::Key_Left:
-        if (d->viewModeForRow(d->selectedKey) == ViewMode::Grid)
+        if (grid && secStart >= 0)
+            next = (inSec && idx > secStart) ? idx - 1 : secStart;
+        else if (d->viewModeForRow(d->selectedKey) == ViewMode::Grid)
             next = idx < 0 ? 0 : qMax(0, idx - 1);
         else { QWidget::keyPressEvent(event); return; }
         break;
     case Qt::Key_Right:
-        if (d->viewModeForRow(d->selectedKey) == ViewMode::Grid)
+        if (grid && secStart >= 0)
+            next = (inSec && idx < secEnd) ? idx + 1 : (inSec ? idx : secStart);
+        else if (d->viewModeForRow(d->selectedKey) == ViewMode::Grid)
             next = idx < 0 ? 0 : qMin(count - 1, idx + 1);
         else { QWidget::keyPressEvent(event); return; }
         break;

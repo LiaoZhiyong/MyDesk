@@ -20,15 +20,19 @@ public:
 
 signals:
     void confirmed();
+    void closed();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
 private:
     void applyTheme();
+    void focusNextChildInOverlay(bool forward);
 
     QFrame *m_card = nullptr;
     QLabel *m_iconBadge = nullptr;

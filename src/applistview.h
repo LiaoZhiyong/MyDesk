@@ -18,6 +18,7 @@ public:
     void scrollToGroup(const QString &groupId);
     QString selectedKey() const;
     int visibleRowCount() const;
+    void clearDoubleClickState();
 
 signals:
     void appActivated(const QString &appId);

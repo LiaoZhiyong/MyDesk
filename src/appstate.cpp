@@ -195,7 +195,7 @@ QImage iconForEntry(const AppEntry &entry, const QFileInfo &info)
         QMutexLocker locker(&iconCacheMutex());
         auto &cache = iconMemoryCache();
         auto it = cache.find(key);
-        if (it != cache.end() && it->signature == signature)
+        if (it != cache.end() && it->signature == signature && !it->image.isNull())
             return it->image;
     }
 
@@ -232,7 +232,7 @@ QImage iconForEntry(const AppEntry &entry, const QFileInfo &info)
         }
     }
 
-    {
+    if (!img.isNull()) {
         QMutexLocker locker(&iconCacheMutex());
         iconMemoryCache().insert(key, CachedIcon{signature, img});
     }
@@ -244,9 +244,10 @@ bool isOpaqueTileIconUncached(const QImage &img)
     if (img.isNull()) return false;
     // Square artwork (Photoshop, Illustrator, draw.io, ...) may have slightly transparent
     // rounded corners in its 256px source; use opaque coverage instead of corner pixels.
-    const QImage sample = img.width() > 32 || img.height() > 32
+    const QImage scaled = img.width() > 32 || img.height() > 32
                               ? img.scaled(32, 32, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                               : img;
+    const QImage sample = scaled.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     if (sample.isNull() || sample.width() <= 0 || sample.height() <= 0) return false;
     int opaque = 0;
     for (int y = 0; y < sample.height(); ++y) {
@@ -300,26 +301,44 @@ QMutex &metadataCacheMutex()
     return mutex;
 }
 
-void resolveShellLink(AppEntry &entry)
+bool resolveShellLink(AppEntry &entry)
 {
+    bool loaded = false;
     ComScope com;
     IShellLinkW *link = nullptr;
     HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_IShellLinkW, reinterpret_cast<void **>(&link));
-    if (FAILED(hr) || !link) return;
+    if (FAILED(hr) || !link) return false;
 
     IPersistFile *persist = nullptr;
     if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(&persist))) && persist) {
         const QString native = QDir::toNativeSeparators(entry.filePath);
         if (SUCCEEDED(persist->Load(reinterpret_cast<LPCOLESTR>(native.utf16()), STGM_READ))) {
+            loaded = true;
             wchar_t buffer[1024] = {0};
-            if (SUCCEEDED(link->GetPath(buffer, 1024, nullptr, SLGP_RAWPATH)) && buffer[0])
-                entry.target = QString::fromWCharArray(buffer);
-            else if (SUCCEEDED(link->GetPath(buffer, 1024, nullptr, 0)) && buffer[0])
-                entry.target = QString::fromWCharArray(buffer);
+            QString target;
+            if (SUCCEEDED(link->GetPath(buffer, 1024, nullptr, 0)) && buffer[0]) {
+                target = QString::fromWCharArray(buffer);
+            } else {
+                for (wchar_t &c : buffer) c = 0;
+                if (SUCCEEDED(link->GetPath(buffer, 1024, nullptr, SLGP_RAWPATH)) && buffer[0])
+                    target = QString::fromWCharArray(buffer);
+            }
+            if (target.contains(QLatin1Char('%'))) {
+                const QString nativeTarget = QDir::toNativeSeparators(target);
+                QVector<wchar_t> expanded(32768, L'\0');
+                const DWORD len = ExpandEnvironmentStringsW(
+                    reinterpret_cast<LPCWSTR>(nativeTarget.utf16()),
+                    expanded.data(), static_cast<DWORD>(expanded.size()));
+                if (len > 0 && len <= static_cast<DWORD>(expanded.size()))
+                    target = QString::fromWCharArray(expanded.data());
+            }
+            if (!target.isEmpty()) entry.target = target;
 
+            for (wchar_t &c : buffer) c = 0;
             if (SUCCEEDED(link->GetArguments(buffer, 1024)))
                 entry.arguments = QString::fromWCharArray(buffer);
+            for (wchar_t &c : buffer) c = 0;
             if (SUCCEEDED(link->GetWorkingDirectory(buffer, 1024)))
                 entry.workingDir = QString::fromWCharArray(buffer);
 
@@ -333,13 +352,44 @@ void resolveShellLink(AppEntry &entry)
         persist->Release();
     }
     link->Release();
+    return loaded;
 }
 
-void resolveInternetShortcut(AppEntry &entry)
+QString decodeInternetShortcutText(const QByteArray &raw)
+{
+    auto ucharAt = [&](int i) { return static_cast<uchar>(raw.at(i)); };
+    if (raw.size() >= 2 && ucharAt(0) == 0xFF && ucharAt(1) == 0xFE) {
+        QString out;
+        for (int i = 2; i + 1 < raw.size(); i += 2) {
+            const ushort ch = static_cast<ushort>(ucharAt(i) | (ucharAt(i + 1) << 8));
+            out.append(QChar(ch));
+        }
+        return out;
+    }
+    if (raw.size() >= 2 && ucharAt(0) == 0xFE && ucharAt(1) == 0xFF) {
+        QString out;
+        for (int i = 2; i + 1 < raw.size(); i += 2) {
+            const ushort ch = static_cast<ushort>((ucharAt(i) << 8) | ucharAt(i + 1));
+            out.append(QChar(ch));
+        }
+        return out;
+    }
+    if (raw.size() >= 3 && ucharAt(0) == 0xEF && ucharAt(1) == 0xBB && ucharAt(2) == 0xBF)
+        return QString::fromUtf8(raw.constData() + 3, raw.size() - 3);
+
+    // No BOM: prefer UTF-8 when the byte sequence is valid, otherwise fall back to ANSI.
+    QString text = QString::fromUtf8(raw.constData(), raw.size());
+    if (text.toUtf8() != raw)
+        text = QString::fromLocal8Bit(raw);
+    return text;
+}
+
+bool resolveInternetShortcut(AppEntry &entry)
 {
     QFile file(entry.filePath);
-    if (!file.open(QIODevice::ReadOnly)) return;
-    const QString text = QString::fromLocal8Bit(file.readAll());
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    QString text = decodeInternetShortcutText(file.readAll());
+    if (text.startsWith(QChar(0xFEFF))) text.remove(0, 1);
     const QStringList lines = text.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
     for (const QString &line : lines) {
         const int eq = line.indexOf('=');
@@ -350,6 +400,7 @@ void resolveInternetShortcut(AppEntry &entry)
         else if (key == QStringLiteral("iconfile")) entry.iconSource = value;
         else if (key == QStringLiteral("iconindex")) entry.iconIndex = value.toInt();
     }
+    return true;
 }
 
 AppEntry buildEntry(const QFileInfo &info)
@@ -382,12 +433,13 @@ AppEntry buildEntry(const QFileInfo &info)
         }
     }
     if (!metadataHit) {
+        bool metadataOk = true;
         if (suffix == QStringLiteral("lnk")) {
             entry.category = QStringLiteral("快捷方式");
-            resolveShellLink(entry);
+            metadataOk = resolveShellLink(entry);
         } else if (suffix == QStringLiteral("url")) {
             entry.category = QStringLiteral("网址快捷方式");
-            resolveInternetShortcut(entry);
+            metadataOk = resolveInternetShortcut(entry);
         } else if (suffix == QStringLiteral("exe")) {
             entry.category = QStringLiteral("程序");
             entry.target = entry.filePath;
@@ -397,16 +449,18 @@ AppEntry buildEntry(const QFileInfo &info)
                                  : QStringLiteral("%1 文件").arg(info.suffix().toUpper());
             entry.target = entry.filePath;
         }
-        CachedMetadata meta;
-        meta.signature = metaSignature;
-        meta.category = entry.category;
-        meta.target = entry.target;
-        meta.arguments = entry.arguments;
-        meta.workingDir = entry.workingDir;
-        meta.iconSource = entry.iconSource;
-        meta.iconIndex = entry.iconIndex;
-        QMutexLocker locker(&metadataCacheMutex());
-        metadataCache().insert(entry.id, meta);
+        if (metadataOk) {
+            CachedMetadata meta;
+            meta.signature = metaSignature;
+            meta.category = entry.category;
+            meta.target = entry.target;
+            meta.arguments = entry.arguments;
+            meta.workingDir = entry.workingDir;
+            meta.iconSource = entry.iconSource;
+            meta.iconIndex = entry.iconIndex;
+            QMutexLocker locker(&metadataCacheMutex());
+            metadataCache().insert(entry.id, meta);
+        }
     }
 
     entry.icon = iconForEntry(entry, info);
@@ -441,14 +495,14 @@ QImage folderIconFor(const QString &path)
     {
         QMutexLocker locker(&mutex);
         auto it = cache.constFind(key);
-        if (it != cache.constEnd()) return it.value();
+        if (it != cache.constEnd() && !it->isNull()) return it.value();
     }
 
     // Use the system shell's own folder icon (256px source), falling back to the stock
     // SIID_FOLDER icon only if the item cannot be parsed.
     QImage img = extractShellIcon(path, 256);
     if (img.isNull()) img = extractStockFolderIcon();
-    {
+    if (!img.isNull()) {
         QMutexLocker locker(&mutex);
         if (cache.size() > 512) cache.clear();
         cache.insert(key, img);
@@ -473,6 +527,12 @@ void scanGroupImpl(Group &group)
         QDir::Name | QDir::IgnoreCase);
 
     for (const QFileInfo &info : infos) {
+        const QString nativePath = QDir::toNativeSeparators(info.absoluteFilePath());
+        const DWORD attrs = GetFileAttributesW(reinterpret_cast<LPCWSTR>(nativePath.utf16()));
+        if (attrs != INVALID_FILE_ATTRIBUTES &&
+            (attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) {
+            continue;
+        }
         if (info.isDir()) {
             DirEntry entry{info.fileName(), QDir::toNativeSeparators(info.absoluteFilePath()), QImage(), false};
             entry.icon = folderIconFor(entry.path);
@@ -501,14 +561,15 @@ QString defaultConfigPath()
 
 LoadResult loadConfig(AppState &state, QString *error)
 {
-    state.groups.clear();
-    state.viewMode = ViewMode::List;
-    state.pinned = false;
-    state.fontFamily.clear();
-    state.fontSize = 12;
-
     QFile file(state.configPath);
-    if (!file.exists()) return LoadResult::Missing;
+    if (!file.exists()) {
+        state.groups.clear();
+        state.viewMode = ViewMode::List;
+        state.pinned = false;
+        state.fontFamily.clear();
+        state.fontSize = 12;
+        return LoadResult::Missing;
+    }
     if (!file.open(QIODevice::ReadOnly)) {
         if (error) *error = QStringLiteral("无法读取配置文件：%1").arg(state.configPath);
         return LoadResult::Error;
@@ -517,17 +578,22 @@ LoadResult loadConfig(AppState &state, QString *error)
     QJsonParseError parseError{};
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        if (error) *error = QStringLiteral("配置文件格式有误：%1").arg(parseError.errorString());
+        const QString reason = parseError.error != QJsonParseError::NoError
+                                   ? parseError.errorString()
+                                   : QStringLiteral("根节点不是 JSON 对象");
+        if (error) *error = QStringLiteral("配置文件格式有误：%1").arg(reason);
         return LoadResult::Error;
     }
 
+    AppState next;
+    next.configPath = state.configPath;
     const QJsonObject root = doc.object();
-    state.viewMode = root.value(QStringLiteral("view")).toString() == QStringLiteral("grid")
-                         ? ViewMode::Grid
-                         : ViewMode::List;
-    state.pinned = root.value(QStringLiteral("pinned")).toBool(false);
-    state.fontFamily = root.value(QStringLiteral("fontFamily")).toString().trimmed();
-    state.fontSize = qBound(10, root.value(QStringLiteral("fontSize")).toInt(12), 20);
+    next.viewMode = root.value(QStringLiteral("view")).toString() == QStringLiteral("grid")
+                        ? ViewMode::Grid
+                        : ViewMode::List;
+    next.pinned = root.value(QStringLiteral("pinned")).toBool(false);
+    next.fontFamily = root.value(QStringLiteral("fontFamily")).toString().trimmed();
+    next.fontSize = qBound(10, root.value(QStringLiteral("fontSize")).toInt(12), 20);
 
     const QJsonArray groups = root.value(QStringLiteral("groups")).toArray();
     for (const QJsonValue &value : groups) {
@@ -541,15 +607,16 @@ LoadResult loadConfig(AppState &state, QString *error)
         group.viewMode = obj.contains(QStringLiteral("view"))
                              ? (obj.value(QStringLiteral("view")).toString() == QStringLiteral("grid")
                                     ? ViewMode::Grid : ViewMode::List)
-                             : state.viewMode;
+                             : next.viewMode;
         if (group.name.isEmpty() && group.path.isEmpty()) continue;
         if (group.name.isEmpty()) group.name = QFileInfo(group.path).fileName();
         normalizeGroupPath(group);
-        state.groups.append(group);
+        next.groups.append(group);
     }
 
     // Legacy favorites/recent entries in older config files are ignored.
-    assignGroupColors(state);
+    assignGroupColors(next);
+    state = next;
     return LoadResult::Loaded;
 }
 
@@ -654,7 +721,7 @@ AppEntry *findAppMutable(AppState &state, const QString &id)
 
 QString normalizedId(const QString &path)
 {
-    return QDir::cleanPath(QDir::fromNativeSeparators(path));
+    return QDir::cleanPath(QDir::fromNativeSeparators(path)).toLower();
 }
 
 QString createGroupId()
@@ -691,25 +758,33 @@ bool removeGroup(AppState &state, const QString &groupId)
 bool launchEntry(const AppEntry &entry, QString *error)
 {
     QString file = entry.filePath;
-    if (!QFileInfo::exists(file) && !entry.target.isEmpty() && QFileInfo::exists(entry.target))
+    bool usedTarget = false;
+    if (!QFileInfo::exists(file) && !entry.target.isEmpty() && QFileInfo::exists(entry.target)) {
         file = entry.target;
+        usedTarget = true;
+    }
     if (file.isEmpty()) {
         if (error) *error = QStringLiteral("找不到这个应用对应的快捷方式或程序。");
         return false;
     }
 
-    QString nativeFile = QDir::toNativeSeparators(file);
+    const QString nativeFile = QDir::toNativeSeparators(file);
+    const bool isShortcutFile = nativeFile.endsWith(QStringLiteral(".lnk"), Qt::CaseInsensitive) ||
+                                nativeFile.endsWith(QStringLiteral(".url"), Qt::CaseInsensitive);
     QString params;
-    if (nativeFile.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
+    if (!isShortcutFile && (usedTarget || nativeFile.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)))
         params = entry.arguments;
     QString workDir = entry.workingDir;
     if (!workDir.isEmpty() && !QDir(workDir).exists()) workDir.clear();
+    if (workDir.isEmpty() && !isShortcutFile)
+        workDir = QFileInfo(file).absolutePath();
+    const QString nativeWorkDir = QDir::toNativeSeparators(workDir);
 
     const HINSTANCE result = ShellExecuteW(
         nullptr, L"open",
         reinterpret_cast<LPCWSTR>(nativeFile.utf16()),
         params.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(params.utf16()),
-        workDir.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(workDir).utf16()),
+        nativeWorkDir.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(nativeWorkDir.utf16()),
         SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32) {
         if (error) *error = shellErrorText(QStringLiteral("系统无法启动该应用"), reinterpret_cast<INT_PTR>(result));

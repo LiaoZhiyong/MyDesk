@@ -20,11 +20,13 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QToolButton>
+#include <QUuid>
 #include <QtTest/QtTest>
 
 #include <windows.h>
@@ -48,6 +50,38 @@ void check(bool condition, const QString &label)
 QString sampleConfigPath()
 {
     return QDir(QStringLiteral(MYDESK_SAMPLE_DIR)).filePath(QStringLiteral("config.json"));
+}
+
+void doubleClickWidget(QWidget *widget, const QPoint &pos)
+{
+    // QTest::mouseDClick(QWidget*) emits only a bare MouseButtonDblClick without the
+    // initial press/release pair that Windows sends for a real double click.
+    QTest::mousePress(widget, Qt::LeftButton, Qt::NoModifier, pos);
+    QTest::mouseRelease(widget, Qt::LeftButton, Qt::NoModifier, pos);
+    const QPointF globalPos(widget->mapToGlobal(pos));
+    QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(pos), globalPos,
+                    Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(widget, &dbl);
+    QMouseEvent rel(QEvent::MouseButtonRelease, QPointF(pos), globalPos,
+                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(widget, &rel);
+}
+
+void sendWidgetMouseMove(QWidget *view, const QPoint &pos)
+{
+    QMouseEvent move(QEvent::MouseMove, QPointF(pos), QPointF(view->mapToGlobal(pos)),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(view, &move);
+}
+
+void clickHeaderButton(QWidget *view, const QPoint &pos)
+{
+    // Send synthetic moves directly: QTest::mouseMove moves the physical cursor and
+    // its asynchronous OS events can race window activation under CTest.
+    sendWidgetMouseMove(view, QPoint(20, 16));
+    sendWidgetMouseMove(view, pos);
+    QTest::qWait(10);
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, pos);
 }
 
 } // namespace
@@ -98,12 +132,12 @@ int main(int argc, char *argv[])
         QObject::connect(&view, &AppListView::groupViewToggleRequested, [&](const QString &id) { viewToggleGroupId = id; });
 
         // first row center: header 32 + body pad 3 + 23
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 58));
+        doubleClickWidget(&view, QPoint(120, 58));
         QTest::qWait(30);
-        check(appCount == 1 && lastAppId.endsWith(QStringLiteral("Google Chrome.lnk")), QStringLiteral("view: dblclick first row emits appActivated"));
+        check(appCount == 1 && lastAppId.endsWith(QStringLiteral("Google Chrome.lnk"), Qt::CaseInsensitive), QStringLiteral("view: dblclick first row emits appActivated"));
 
         // folder row is index 6 inside the first group
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 32 + 3 + 6 * 46 + 23));
+        doubleClickWidget(&view, QPoint(120, 32 + 3 + 6 * 46 + 23));
         QTest::qWait(30);
         check(folderCount == 1 && lastFolderName == QStringLiteral("会议与汇报"), QStringLiteral("view: dblclick folder row emits folderActivated"));
 
@@ -113,12 +147,12 @@ int main(int argc, char *argv[])
         check(toggleCount == 1 && lastToggleGroup == QStringLiteral("g-work"), QStringLiteral("view: click group header emits toggle"));
 
         // header buttons left-to-right: view toggle (center x=344), open folder (370), delete (396)
-        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(370, 16));
+        clickHeaderButton(&view, QPoint(370, 16));
         QTest::qWait(30);
         check(openCount == 1 && lastToggleGroup == QStringLiteral("g-work"), QStringLiteral("view: click header folder icon emits open group"));
 
         // delete icon is rightmost; must not toggle the group
-        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(396, 16));
+        clickHeaderButton(&view, QPoint(396, 16));
         QTest::qWait(30);
         check(deleteCount == 1 && lastDeleteGroup == QStringLiteral("g-work") && toggleCount == 1,
               QStringLiteral("view: click header delete icon emits delete without toggle"));
@@ -127,10 +161,10 @@ int main(int argc, char *argv[])
         for (Group &g : state.groups) g.viewMode = ViewMode::Grid;
         view.configure(QString());
         QCoreApplication::processEvents();
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(55, 32 + 8 + 41));
+        doubleClickWidget(&view, QPoint(55, 32 + 8 + 41));
         QTest::qWait(30);
         check(appCount == 2, QStringLiteral("view: grid dblclick launches app"));
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(256, 32 + 8 + 104 + 50));
+        doubleClickWidget(&view, QPoint(256, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(folderCount == 2, QStringLiteral("view: grid dblclick opens folder"));
 
@@ -138,10 +172,10 @@ int main(int argc, char *argv[])
         view.resize(500, 600);
         QTest::qWait(60);
         QCoreApplication::processEvents();
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(438, 32 + 8 + 41));
+        doubleClickWidget(&view, QPoint(438, 32 + 8 + 41));
         QTest::qWait(30);
         check(appCount == 3, QStringLiteral("flow grid: 500px width moves item 4 into first row, column 5"));
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(150, 32 + 8 + 104 + 50));
+        doubleClickWidget(&view, QPoint(150, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(folderCount == 3 && lastFolderName == QStringLiteral("会议与汇报"),
               QStringLiteral("flow grid: 500px width reflows folder to row 2, column 2"));
@@ -150,10 +184,10 @@ int main(int argc, char *argv[])
         view.resize(380, 600);
         QTest::qWait(60);
         QCoreApplication::processEvents();
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(52, 32 + 8 + 104 + 50));
+        doubleClickWidget(&view, QPoint(52, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(appCount == 4, QStringLiteral("flow grid: 380px width reflows item 4 to row 2, column 1"));
-        QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(236, 32 + 8 + 104 + 50));
+        doubleClickWidget(&view, QPoint(236, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(folderCount == 4 && lastFolderName == QStringLiteral("会议与汇报"),
               QStringLiteral("flow grid: 380px width reflows folder to row 2, column 3"));
@@ -164,7 +198,7 @@ int main(int argc, char *argv[])
 
         // group header view-toggle button emits groupViewToggleRequested without collapsing
         viewToggleGroupId.clear();
-        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(view.width() - 76, 16));
+        clickHeaderButton(&view, QPoint(view.width() - 76, 16));
         QTest::qWait(30);
         check(viewToggleGroupId == QStringLiteral("g-work") && toggleCount == 1,
               QStringLiteral("view: header view toggle button emits per-group request only"));
@@ -420,7 +454,7 @@ int main(int argc, char *argv[])
 
         // per-group view toggle on the first group header saves only that group's mode
         const QPoint viewBtnPos(view->width() - 76, 16);
-        QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, viewBtnPos);
+        clickHeaderButton(view, viewBtnPos);
         QTest::qWait(50);
         {
             AppState saved;
@@ -435,7 +469,7 @@ int main(int argc, char *argv[])
             check(saved.groups[0].expanded,
                   QStringLiteral("window: header view toggle does not collapse group"));
         }
-        QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, viewBtnPos);
+        clickHeaderButton(view, viewBtnPos);
         QTest::qWait(40);
 
         // group reorder signal reorders m_state.groups and persists order to config.json
@@ -571,10 +605,16 @@ int main(int argc, char *argv[])
         QTemporaryDir tmp;
         const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("config.json"));
         check(QFile::copy(sampleConfigPath(), configPath), QStringLiteral("settings: copy sample config"));
+        const QString testRunValue = QStringLiteral("MyDeskUiTest_Settings_") + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+        QSettings runSettings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                              QSettings::NativeFormat);
+        runSettings.remove(testRunValue);
+        runSettings.sync();
 
         QString chosenFamily;
         {
             MainWindow w(configPath, false);
+            w.setLaunchAtLoginValueName(testRunValue);
             w.setCardSize(420, 820);
             w.show();
             QTest::qWait(120);
@@ -598,9 +638,8 @@ int main(int argc, char *argv[])
             check(overlay->fontCombo()->currentData().toString().isEmpty()
                       && overlay->fontSizeSpin()->value() == 12,
                   QStringLiteral("settings: default values are default font and 12px"));
-            check(overlay->launchAtLoginCheck()
-                      && overlay->launchAtLoginCheck()->isChecked() == Backend::isLaunchAtLoginEnabled(),
-                  QStringLiteral("settings: launch-at-login checkbox reflects Windows Run key"));
+            check(overlay->launchAtLoginCheck() && !overlay->launchAtLoginCheck()->isChecked(),
+                  QStringLiteral("settings: launch-at-login checkbox starts unchecked for isolated Run key"));
             check(overlay->fontCombo()->y() == overlay->fontSizeSpin()->y()
                       && overlay->fontSizeSpin()->width() == 84,
                   QStringLiteral("settings: font family and compact font size share one row"));
@@ -632,6 +671,7 @@ int main(int argc, char *argv[])
 
         {
             MainWindow w2(configPath, false);
+            w2.setLaunchAtLoginValueName(testRunValue);
             w2.setCardSize(420, 820);
             w2.show();
             QTest::qWait(120);
@@ -652,6 +692,8 @@ int main(int argc, char *argv[])
             w2.hide();
             QTest::qWait(50);
         }
+        runSettings.remove(testRunValue);
+        runSettings.sync();
         Theme::setFontPreferences(QString(), 12);
     }
 
@@ -713,7 +755,7 @@ int main(int argc, char *argv[])
         check(view->visibleRowCount() == 32, QStringLiteral("delete: list starts with 32 rows"));
 
         // click delete icon (rightmost header button) on first group header opens confirm overlay
-        QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, QPoint(396, 16));
+        clickHeaderButton(view, QPoint(396, 16));
         QTest::qWait(80);
         check(confirm->isOpen(), QStringLiteral("delete: header delete icon opens confirm overlay"));
 
@@ -723,7 +765,7 @@ int main(int argc, char *argv[])
         QTest::qWait(50);
         check(!confirm->isOpen() && view->visibleRowCount() == 32, QStringLiteral("delete: cancel keeps group"));
 
-        QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, QPoint(396, 16));
+        clickHeaderButton(view, QPoint(396, 16));
         QTest::qWait(80);
         check(confirm->isOpen(), QStringLiteral("delete: confirm overlay reopens"));
         auto *del = confirm->findChild<QPushButton *>(QStringLiteral("confirmDelete"));
@@ -839,6 +881,414 @@ int main(int argc, char *argv[])
         check(!w.devWindowDockCollapsed() && w.devWindowTopLeft().y() == avail.top(),
               QStringLiteral("dock: hover trigger reveals again after re-arming"));
 
+        // Custom overlay is non-native-modal: dock polling must not collapse it behind scrim.
+        w.devOpenSettings();
+        QTest::qWait(40);
+        w.devDockPoll(QPoint(avail.left() + w.width() / 2, avail.top() + w.height() + 40));
+        check(!w.devWindowDockCollapsed(), QStringLiteral("dock: open overlay keeps revealed window from collapsing"));
+        if (auto *settingsOverlay = w.findChild<SettingsOverlay *>(QStringLiteral("settingsOverlay")))
+            settingsOverlay->closeOverlay();
+        w.hide();
+    }
+
+    // -----------------------------------------------------------------------
+    // 5. Review regressions: config protection, pin, maximize, gestures, overlays, watchers
+    // -----------------------------------------------------------------------
+    auto writeConfigJson = [](const QString &path, const QJsonObject &obj) {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+               f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented)) > 0;
+    };
+
+    // 5a. Corrupted config is backed up and never silently lost.
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("config.json"));
+        const QByteArray broken = "{\"groups\":[{\"id\":\"g1\",\"name\":\"KeepMe\"";
+        {
+            QFile f(configPath);
+            check(f.open(QIODevice::WriteOnly), QStringLiteral("config-error: create broken config"));
+            f.write(broken);
+        }
+        MainWindow w(configPath, false);
+        w.show();
+        QTest::qWait(60);
+        auto *statusLabel = w.findChild<QLabel *>(QStringLiteral("statusText"));
+        const QStringList backups = QDir(tmp.path()).entryList(
+            QStringList() << QStringLiteral("config.json.corrupt-*.bak"), QDir::Files);
+        check(statusLabel && statusLabel->text().contains(QStringLiteral("配置损坏")) && backups.size() == 1,
+              QStringLiteral("config-error: backup file and status warning are shown"));
+        if (backups.size() == 1) {
+            QFile bf(QDir(tmp.path()).filePath(backups.first()));
+            bf.open(QIODevice::ReadOnly);
+            check(bf.readAll() == broken, QStringLiteral("config-error: backup preserves exact original bytes"));
+        }
+        // An explicit user action can continue; the corrupt state survives in the backup.
+        if (auto *tb = w.findChild<TitleBar *>(QStringLiteral("titleBar"))) {
+            const int pinCenterX = tb->width() - 8 - 28 - 29 + 14;
+            QTest::mouseClick(tb, Qt::LeftButton, Qt::NoModifier, QPoint(pinCenterX, 20));
+        }
+        QFile saved(configPath);
+        saved.open(QIODevice::ReadOnly);
+        check(QJsonDocument::fromJson(saved.readAll()).isObject(),
+              QStringLiteral("config-error: subsequent save produces valid JSON"));
+        w.hide();
+    }
+
+    // 5b. Persisted pinned state is applied natively; maximized client stays inside work area.
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("config.json"));
+        QJsonObject root;
+        root.insert(QStringLiteral("pinned"), true);
+        root.insert(QStringLiteral("groups"), QJsonArray());
+        check(writeConfigJson(configPath, root), QStringLiteral("native-state: write pinned config"));
+        MainWindow w(configPath, false);
+        w.show();
+        QTest::qWait(100);
+        HWND hwnd = reinterpret_cast<HWND>(w.winId());
+        check((GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
+              QStringLiteral("native-state: pinned=true applies WS_EX_TOPMOST on startup"));
+
+        ShowWindow(hwnd, SW_MAXIMIZE);
+        QTest::qWait(120);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+        RECT client{};
+        POINT origin{0, 0};
+        GetClientRect(hwnd, &client);
+        ClientToScreen(hwnd, &origin);
+        check(origin.x >= mi.rcWork.left - 1 && origin.y >= mi.rcWork.top - 1 &&
+                  origin.x + (client.right - client.left) <= mi.rcWork.right + 1 &&
+                  origin.y + (client.bottom - client.top) <= mi.rcWork.bottom + 1,
+              QStringLiteral("maximize: client rect stays inside monitor work area"));
+        ShowWindow(hwnd, SW_RESTORE);
+        QTest::qWait(40);
+        w.hide();
+    }
+
+    // 5c. Scrollbar / stale double-click cannot activate rows; overlay card/keyboard semantics.
+    {
+        AppState state;
+        Group g;
+        g.id = QStringLiteral("g1");
+        g.name = QStringLiteral("G");
+        g.path = QDir::tempPath();
+        g.exists = true;
+        g.expanded = true;
+        g.viewMode = ViewMode::List;
+        for (int i = 0; i < 30; ++i) {
+            AppEntry a;
+            a.id = QStringLiteral("app%1").arg(i);
+            a.name = a.id;
+            a.filePath = QDir::tempPath() + QStringLiteral("/app%1.exe").arg(i);
+            g.apps.append(a);
+        }
+        state.groups.append(g);
+        AppListView view(&state);
+        view.resize(420, 300);
+        view.show();
+        QTest::qWait(40);
+        int activated = 0;
+        QObject::connect(&view, &AppListView::appActivated, [&](const QString &){ ++activated; });
+
+        const int overlapX = view.width() - 7; // inside thumbHitRect and row.rect overlap
+        QTest::mouseMove(&view, QPoint(overlapX, 45));
+        QTest::qWait(20);
+        doubleClickWidget(&view, QPoint(overlapX, 45));
+        check(activated == 0, QStringLiteral("dblclick-guard: scrollbar overlap does not launch row"));
+
+        doubleClickWidget(&view, QPoint(120, 58));
+        check(activated == 1, QStringLiteral("dblclick-guard: normal row double click still launches"));
+
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 58));
+        view.clearDoubleClickState();
+        QMouseEvent orphanDbl(QEvent::MouseButtonDblClick, QPointF(120, 58), view.mapToGlobal(QPoint(120, 58)),
+                              Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&view, &orphanDbl);
+        check(activated == 1, QStringLiteral("dblclick-guard: DblClick without preceding row press is ignored"));
+        view.hide();
+
+        QWidget host;
+        host.resize(420, 700);
+        host.show();
+        ConfirmOverlay confirm(&host);
+        confirm.setGeometry(host.rect());
+        confirm.open(QStringLiteral("标题"), QStringLiteral("说明"), QStringLiteral("删除"));
+        QTest::qWait(30);
+        auto *title = confirm.findChild<QLabel *>(QStringLiteral("confirmTitle"));
+        QTest::mouseClick(title, Qt::LeftButton);
+        check(confirm.isOpen(), QStringLiteral("confirm-card: clicking title inside card does not close"));
+        QTest::mouseClick(&confirm, Qt::LeftButton, Qt::NoModifier, QPoint(5, 5));
+        check(!confirm.isOpen(), QStringLiteral("confirm-card: clicking scrim outside card closes"));
+        host.hide();
+
+        SettingsOverlay settings;
+        settings.show();
+        settings.open(QString(), 12, false);
+        QTest::qWait(40);
+        auto *cb = settings.launchAtLoginCheck();
+        cb->setFocus();
+        QTest::keyClick(cb, Qt::Key_Return);
+        check(settings.isOpen() && cb->isChecked(),
+              QStringLiteral("settings-keyboard: Enter on focused launch-at-login checkbox toggles without closing"));
+        settings.closeOverlay();
+    }
+
+    // 5d. Grid vertical keyboard navigation and invisible header buttons.
+    {
+        AppState state;
+        state.viewMode = ViewMode::Grid;
+        Group g;
+        g.id = QStringLiteral("g-grid");
+        g.name = QStringLiteral("Grid");
+        g.path = QDir::tempPath();
+        g.exists = true;
+        g.expanded = true;
+        g.viewMode = ViewMode::Grid;
+        for (int i = 0; i < 12; ++i) {
+            AppEntry a;
+            a.id = QStringLiteral("app%1").arg(i);
+            a.name = a.id;
+            a.filePath = QDir::tempPath() + QStringLiteral("/grid%1.exe").arg(i);
+            g.apps.append(a);
+        }
+        state.groups.append(g);
+        AppListView grid(&state);
+        grid.resize(380, 500);
+        grid.show();
+        grid.selectAppById(QStringLiteral("app0"));
+        const QString app0Key = grid.selectedKey();
+        QTest::keyClick(&grid, Qt::Key_Down);
+        const QString afterDown = grid.selectedKey();
+        grid.selectAppById(QStringLiteral("app4"));
+        const QString app4Key = grid.selectedKey();
+        check(afterDown == app4Key, QStringLiteral("grid-keyboard: Down from item 0 moves to item 4 (4 columns)"));
+        QTest::keyClick(&grid, Qt::Key_Up);
+        check(grid.selectedKey() == app0Key, QStringLiteral("grid-keyboard: Up from item 4 returns to item 0"));
+        grid.hide();
+
+        state.viewMode = ViewMode::List;
+        state.groups[0].viewMode = ViewMode::List;
+        AppListView list(&state);
+        list.resize(380, 300);
+        list.show();
+        QTest::qWait(20);
+        int viewToggles = 0;
+        int headerToggles = 0;
+        QObject::connect(&list, &AppListView::groupViewToggleRequested, [&](const QString &){ ++viewToggles; });
+        QObject::connect(&list, &AppListView::groupToggleRequested, [&](const QString &){ ++headerToggles; });
+        // x=304 is view-button center for width 380; explicitly ensure un-hovered state.
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(&list, &leave);
+        QTest::mouseClick(&list, Qt::LeftButton, Qt::NoModifier, QPoint(304, 16));
+        check(viewToggles == 0 && headerToggles == 1,
+              QStringLiteral("header-hidden: invisible view button is not triggered, header toggles instead"));
+        clickHeaderButton(&list, QPoint(304, 16));
+        check(viewToggles == 1, QStringLiteral("header-hover: view button works once header is hovered"));
+        list.hide();
+    }
+
+    // 5d2. Large font size expands list row geometry instead of clipping/overlapping labels.
+    {
+        Theme::setFontPreferences(QString(), 20);
+        AppState state;
+        Group g;
+        g.id = QStringLiteral("g-font");
+        g.name = QStringLiteral("Font");
+        g.path = QDir::tempPath();
+        g.exists = true;
+        g.expanded = true;
+        g.viewMode = ViewMode::List;
+        for (int i = 0; i < 3; ++i) {
+            AppEntry a;
+            a.id = QStringLiteral("font-app%1").arg(i);
+            a.name = QStringLiteral("应用名称 %1").arg(i);
+            a.filePath = QDir::tempPath() + QStringLiteral("/font%1.exe").arg(i);
+            g.apps.append(a);
+        }
+        state.groups.append(g);
+        AppListView list(&state);
+        list.resize(380, 400);
+        list.show();
+        QTest::qWait(20);
+        list.selectAppById(QStringLiteral("font-app0"));
+        list.selectAppById(QStringLiteral("font-app1"));
+        const QString secondKeyBefore = list.selectedKey();
+        list.selectAppById(QStringLiteral("font-app0"));
+        const QFontMetrics fm(Theme::font(12, QFont::Normal));
+        const qreal nameH = qMax<qreal>(20.0, fm.height() + 4.0);
+        const qreal metaOffset = 5.0 + nameH + 1.0;
+        const qreal rowH = metaOffset + qMax<qreal>(17.0, fm.height() + 2.0) + 5.0;
+        const int secondCenterY = qRound(35.0 + rowH + rowH / 2.0);
+        QTest::mouseClick(&list, Qt::LeftButton, Qt::NoModifier, QPoint(120, secondCenterY));
+        check(list.selectedKey() == secondKeyBefore && rowH > 46.0,
+              QStringLiteral("large-font: expanded second row is hit-tested at its new geometry"));
+        list.grab();
+        list.hide();
+        Theme::setFontPreferences(QString(), 12);
+    }
+
+    // 5e. MainWindow overlay background lock, focus restoration, search sync and click pass-through.
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("config.json"));
+        check(QFile::copy(sampleConfigPath(), configPath), QStringLiteral("overlay-mw: copy sample config"));
+        MainWindow w(configPath, false);
+        w.setCardSize(420, 820);
+        w.show();
+        QTest::qWaitForWindowExposed(&w);
+        QTest::qWait(80);
+
+        auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
+        auto *search = w.findChild<QLineEdit *>(QStringLiteral("searchInput"));
+        auto *titleBar = w.findChild<TitleBar *>(QStringLiteral("titleBar"));
+        auto *ov = w.findChild<AddGroupOverlay *>(QStringLiteral("addGroupOverlay"));
+        w.devOpenAddGroup();
+        QTest::qWait(30);
+        check(!search->isEnabled() && !view->isEnabled() && !titleBar->isEnabled(),
+              QStringLiteral("overlay-focus: background controls disabled while overlay open"));
+        auto *submit = ov->findChild<QPushButton *>(QStringLiteral("btnSubmit"));
+        submit->setFocus();
+        QTest::keyClick(submit, Qt::Key_Tab);
+        QWidget *fw = QApplication::focusWidget();
+        check(fw && (fw == ov || ov->isAncestorOf(fw)),
+              QStringLiteral("overlay-focus: Tab from button stays inside overlay"));
+
+        // Programmatic edit bypassing disabled state is reconciled on close.
+        search->setText(QStringLiteral("设计"));
+        ov->closeOverlay();
+        QTest::qWait(40);
+        check(search->isEnabled() && view->isEnabled() && view->visibleRowCount() == 6,
+              QStringLiteral("overlay-focus: close restores background and applies pending search text"));
+        check(QApplication::focusWidget() == view, QStringLiteral("overlay-focus: list regains focus after close"));
+        search->setText(QString());
+        QTest::qWait(30);
+
+        // Double-click on Cancel must not deliver second click to a row underneath.
+        auto *confirm = w.findChild<ConfirmOverlay *>(QStringLiteral("confirmOverlay"));
+        confirm->open(QStringLiteral("删除分组？"), QStringLiteral("说明"), QStringLiteral("删除分组"));
+        QTest::qWait(30);
+        auto *cancel = confirm->findChild<QPushButton *>(QStringLiteral("confirmCancel"));
+        const QPoint globalCancel = cancel->mapToGlobal(cancel->rect().center());
+        // Avoid launching real apps even if a regression fires activation.
+        int leakedActivations = 0;
+        QObject::disconnect(view, nullptr, &w, nullptr);
+        QObject::connect(view, &AppListView::appActivated, [&](const QString &){ ++leakedActivations; });
+        QObject::connect(view, &AppListView::folderActivated, [&](const QString &, const QString &){ ++leakedActivations; });
+        QTest::mouseClick(cancel, Qt::LeftButton);
+        QTest::qWait(20);
+        if (QWidget *under = QApplication::widgetAt(globalCancel)) {
+            QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(under->mapFromGlobal(globalCancel)),
+                            globalCancel, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(under, &dbl);
+        }
+        check(leakedActivations == 0, QStringLiteral("overlay-dblclick: second click of Cancel double click does not launch underneath"));
+        w.hide();
+    }
+
+    // 5f. Launch-at-login stores custom --config and ignores stale executable path (isolated value).
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("portable-config.json"));
+        QJsonObject root;
+        root.insert(QStringLiteral("groups"), QJsonArray());
+        writeConfigJson(configPath, root);
+        const QString valueName = QStringLiteral("MyDeskUiTest_Run_") + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+        QSettings runSettings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                              QSettings::NativeFormat);
+        runSettings.remove(valueName);
+        runSettings.sync();
+
+        MainWindow w(configPath, false);
+        w.setLaunchAtLoginValueName(valueName);
+        w.show();
+        w.devOpenSettings();
+        QTest::qWait(40);
+        auto *settingsOverlay = w.findChild<SettingsOverlay *>(QStringLiteral("settingsOverlay"));
+        auto *cb = settingsOverlay->launchAtLoginCheck();
+        cb->click();
+        QTest::qWait(40);
+        runSettings.sync();
+        const QString command = runSettings.value(valueName).toString();
+        check(!command.isEmpty() && command.contains(QStringLiteral("--config")) &&
+                  command.contains(QDir::toNativeSeparators(QFileInfo(configPath).absoluteFilePath()), Qt::CaseInsensitive),
+              QStringLiteral("autostart: custom config path is included in Run command"));
+        settingsOverlay->closeOverlay();
+        w.devOpenSettings();
+        QTest::qWait(30);
+        check(cb->isChecked(), QStringLiteral("autostart: reopened settings reads custom launch command as enabled"));
+        settingsOverlay->closeOverlay();
+
+        // Pointing at another exe must not be reported as enabled for this instance.
+        runSettings.setValue(valueName, QStringLiteral("\"C:\\other\\MyDesk.exe\""));
+        runSettings.sync();
+        w.devOpenSettings();
+        QTest::qWait(30);
+        check(!cb->isChecked(), QStringLiteral("autostart: registry entry for a different exe is not shown as enabled"));
+        settingsOverlay->closeOverlay();
+        runSettings.remove(valueName);
+        runSettings.sync();
+        w.hide();
+    }
+
+    // 5g. Watcher throttle refresh and deleted-directory recovery.
+    {
+        QTemporaryDir tmp;
+        const QString mappedDir = QDir(tmp.path()).filePath(QStringLiteral("mapped"));
+        check(QDir().mkpath(mappedDir), QStringLiteral("watch: create mapped dir"));
+        {
+            QFile f(QDir(mappedDir).filePath(QStringLiteral("initial.txt")));
+            f.open(QIODevice::WriteOnly); f.write("a");
+        }
+        QJsonObject groupObj;
+        groupObj.insert(QStringLiteral("id"), QStringLiteral("g-watch"));
+        groupObj.insert(QStringLiteral("name"), QStringLiteral("Watch"));
+        groupObj.insert(QStringLiteral("path"), mappedDir);
+        QJsonObject root;
+        QJsonArray groups; groups.append(groupObj);
+        root.insert(QStringLiteral("groups"), groups);
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("watch-config.json"));
+        writeConfigJson(configPath, root);
+
+        MainWindow w(configPath, false);
+        w.show();
+        QTest::qWait(80);
+        auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
+        check(view->visibleRowCount() == 1, QStringLiteral("watch: initial scan shows one item"));
+
+        // Keep changing every 120ms (<350ms debounce interval): throttling must still refresh.
+        bool refreshedWhileBusy = false;
+        for (int i = 0; i < 24; ++i) {
+            QFile f(QDir(mappedDir).filePath(QStringLiteral("burst-%1.txt").arg(i)));
+            f.open(QIODevice::WriteOnly); f.write("x"); f.close();
+            QTest::qWait(120);
+            if (view->visibleRowCount() > 1) { refreshedWhileBusy = true; break; }
+        }
+        check(refreshedWhileBusy, QStringLiteral("watch: continuous directory changes do not starve refresh"));
+
+        const QString movedAway = QDir(tmp.path()).filePath(QStringLiteral("mapped-away"));
+        const bool renamed = QDir().rename(mappedDir, movedAway);
+        check(renamed, QStringLiteral("watch: mapped directory renamed away"));
+        bool becameMissing = false;
+        for (int i = 0; i < 80 && !becameMissing; ++i) {
+            QTest::qWait(120);
+            becameMissing = (view->visibleRowCount() == 0);
+        }
+        check(becameMissing, QStringLiteral("watch: removed mapping directory shows empty state"));
+
+        QDir().mkpath(mappedDir);
+        {
+            QFile f(QDir(mappedDir).filePath(QStringLiteral("restored.txt")));
+            f.open(QIODevice::WriteOnly); f.write("restored");
+        }
+        bool recovered = false;
+        for (int i = 0; i < 80 && !recovered; ++i) {
+            QTest::qWait(120);
+            recovered = (view->visibleRowCount() == 1);
+        }
+        check(recovered, QStringLiteral("watch: recreated mapping directory automatically rescans without restart"));
         w.hide();
     }
 

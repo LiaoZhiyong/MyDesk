@@ -90,3 +90,11 @@ target_link_libraries(MyDeskUiTests PRIVATE
 if(MSVC)
     target_compile_options(MyDeskUiTests PRIVATE /utf-8 /W3 /MP)
 endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME MyDeskTests COMMAND MyDeskTests)
+    set_tests_properties(MyDeskTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    add_test(NAME MyDeskUiTests COMMAND MyDeskUiTests)
+    set_tests_properties(MyDeskUiTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows" TIMEOUT 180)
+endif()

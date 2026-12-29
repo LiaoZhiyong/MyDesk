@@ -3,6 +3,7 @@
 #include "icondraw.h"
 #include "theme.h"
 
+#include <QApplication>
 #include <QDir>
 #include <QEvent>
 #include <QFileDialog>
@@ -209,6 +210,11 @@ AddGroupOverlay::AddGroupOverlay(QWidget *parent)
     connect(m_nameEdit, &QLineEdit::textChanged, this, [this]() { clearError(); });
     connect(m_dirEdit, &QLineEdit::textChanged, this, [this]() { clearError(); });
 
+    for (QWidget *w : findChildren<QWidget *>()) {
+        if (w && w->focusPolicy() != Qt::NoFocus)
+            w->installEventFilter(this);
+    }
+
     applyTheme();
 }
 
@@ -300,43 +306,49 @@ void AddGroupOverlay::focusNextChildInOverlay(bool forward)
 {
     QList<QWidget *> order;
     order << m_closeBtn << m_nameEdit << m_dirEdit << m_pickBtn << m_cancelBtn << m_submitBtn;
-    QWidget *current = nullptr;
-    for (QWidget *w : order) {
-        if (w->hasFocus()) {
-            current = w;
+    QWidget *current = QApplication::focusWidget();
+    if (!current) current = focusWidget();
+    int idx = -1;
+    for (int i = 0; i < order.size(); ++i) {
+        if (current == order[i] || (current && order[i]->isAncestorOf(current))) {
+            idx = i;
             break;
         }
     }
-    int idx = current ? order.indexOf(current) : -1;
-    int next = (idx + (forward ? 1 : -1) + order.size()) % order.size();
+    int next = idx < 0
+                   ? (forward ? 0 : order.size() - 1)
+                   : (idx + (forward ? 1 : -1) + order.size()) % order.size();
     order[next]->setFocus(forward ? Qt::TabFocusReason : Qt::BacktabFocusReason);
 }
 
 bool AddGroupOverlay::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_nameEdit || watched == m_dirEdit) {
-        if (event->type() == QEvent::KeyPress) {
-            auto *ke = static_cast<QKeyEvent *>(event);
-            if (ke->key() == Qt::Key_Escape) {
-                closeOverlay();
-                return true;
-            }
-            if (ke->key() == Qt::Key_Tab) {
-                focusNextChildInOverlay(true);
-                return true;
-            }
-            if (ke->key() == Qt::Key_Backtab) {
-                focusNextChildInOverlay(false);
-                return true;
-            }
-            if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
-                submit();
-                return true;
-            }
+    QWidget *w = qobject_cast<QWidget *>(watched);
+    if (event->type() == QEvent::KeyPress && w && (w == this || isAncestorOf(w))) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (QApplication::activePopupWidget()) {
+            return QWidget::eventFilter(watched, event);
         }
-        if (watched == m_dirEdit && (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut))
-            setDirFieldFocused(event->type() == QEvent::FocusIn);
+        if (ke->key() == Qt::Key_Escape) {
+            closeOverlay();
+            return true;
+        }
+        if (ke->key() == Qt::Key_Tab) {
+            focusNextChildInOverlay(true);
+            return true;
+        }
+        if (ke->key() == Qt::Key_Backtab) {
+            focusNextChildInOverlay(false);
+            return true;
+        }
+        if ((watched == m_nameEdit || watched == m_dirEdit) &&
+            (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)) {
+            submit();
+            return true;
+        }
     }
+    if (watched == m_dirEdit && (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut))
+        setDirFieldFocused(event->type() == QEvent::FocusIn);
     return QWidget::eventFilter(watched, event);
 }
 
@@ -387,8 +399,11 @@ void AddGroupOverlay::pickDirectory()
                                                              QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
     if (!chosen.isEmpty()) {
         m_dirEdit->setText(QDir::toNativeSeparators(chosen));
-        if (m_nameEdit->text().trimmed().isEmpty())
-            m_nameEdit->setText(defaultGroupNameForDir(chosen));
+        if (m_nameEdit->text().trimmed().isEmpty() || m_nameEdit->text().trimmed() == m_autoFilledName) {
+            const QString suggested = defaultGroupNameForDir(chosen);
+            m_nameEdit->setText(suggested);
+            m_autoFilledName = m_nameEdit->text().trimmed();
+        }
         m_dirEdit->setFocus();
         m_dirEdit->setCursorPosition(m_dirEdit->text().size());
     }
@@ -405,6 +420,7 @@ void AddGroupOverlay::submit()
         const QString derived = defaultGroupNameForDir(dir);
         if (!derived.isEmpty()) {
             m_nameEdit->setText(derived);
+            m_autoFilledName = m_nameEdit->text().trimmed();
             name = derived;
         }
     }
@@ -437,6 +453,7 @@ void AddGroupOverlay::submit()
 
 void AddGroupOverlay::open()
 {
+    m_autoFilledName.clear();
     m_nameEdit->clear();
     m_dirEdit->clear();
     m_error->clear();
@@ -455,6 +472,7 @@ void AddGroupOverlay::closeOverlay()
     m_open = false;
     hide();
     if (parentWidget()) parentWidget()->setFocus(Qt::OtherFocusReason);
+    emit closed();
 }
 
 void AddGroupOverlay::refreshFonts()

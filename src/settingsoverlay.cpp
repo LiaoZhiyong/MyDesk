@@ -3,7 +3,9 @@
 #include "icondraw.h"
 #include "theme.h"
 
+#include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFontDatabase>
@@ -522,6 +524,11 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
         if (!m_loading) emit launchAtLoginRequested(checked);
     });
 
+    for (QWidget *w : findChildren<QWidget *>()) {
+        if (w && w->focusPolicy() != Qt::NoFocus)
+            w->installEventFilter(this);
+    }
+
     applyTheme();
     refreshFontsInternal();
 }
@@ -667,6 +674,46 @@ void SettingsOverlay::resetToDefaults()
     if (disableLaunchAtLogin) emit launchAtLoginRequested(false);
 }
 
+void SettingsOverlay::focusNextChildInOverlay(bool forward)
+{
+    const QList<QWidget *> order = QList<QWidget *>()
+                                   << m_closeBtn << m_fontCombo << m_fontSizeSpin
+                                   << m_launchAtLoginCheck << m_resetBtn << m_doneBtn;
+    QWidget *current = QApplication::focusWidget();
+    if (!current) current = focusWidget();
+    int idx = -1;
+    for (int i = 0; i < order.size(); ++i) {
+        if (current == order[i] || (current && order[i]->isAncestorOf(current))) {
+            idx = i;
+            break;
+        }
+    }
+    const int next = idx < 0
+                         ? (forward ? 0 : order.size() - 1)
+                         : (idx + (forward ? 1 : -1) + order.size()) % order.size();
+    order[next]->setFocus(forward ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+}
+
+bool SettingsOverlay::eventFilter(QObject *watched, QEvent *event)
+{
+    QWidget *w = qobject_cast<QWidget *>(watched);
+    if (event->type() == QEvent::KeyPress && w && (w == this || isAncestorOf(w))) {
+        // Let popup widgets (such as the font combo dropdown) handle their own keys.
+        if (!QApplication::activePopupWidget()) {
+            auto *ke = static_cast<QKeyEvent *>(event);
+            if (ke->key() == Qt::Key_Tab) {
+                focusNextChildInOverlay(true);
+                return true;
+            }
+            if (ke->key() == Qt::Key_Backtab) {
+                focusNextChildInOverlay(false);
+                return true;
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void SettingsOverlay::keyPressEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Escape) {
@@ -674,8 +721,20 @@ void SettingsOverlay::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     }
-    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
-        && focusWidget() != m_fontCombo) {
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        QWidget *fw = QApplication::focusWidget();
+        if (!fw) fw = focusWidget();
+        if (fw == m_fontCombo || (fw && m_fontCombo->isAncestorOf(fw))) {
+            QWidget::keyPressEvent(event);
+            return;
+        }
+        // Buttons that bubble Enter up (QToolButton, QCheckBox) toggle/click in place
+        // instead of closing the dialog. QPushButton with autoDefault handles Enter itself.
+        if (auto *btn = qobject_cast<QAbstractButton *>(fw)) {
+            btn->click();
+            event->accept();
+            return;
+        }
         closeOverlay();
         event->accept();
         return;

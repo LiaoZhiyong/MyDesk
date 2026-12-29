@@ -3,6 +3,8 @@
 #include "icondraw.h"
 #include "theme.h"
 
+#include <QApplication>
+#include <QEvent>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
@@ -119,6 +121,11 @@ ConfirmOverlay::ConfirmOverlay(QWidget *parent)
         emit confirmed();
     });
 
+    for (QWidget *w : findChildren<QWidget *>()) {
+        if (w && w->focusPolicy() != Qt::NoFocus)
+            w->installEventFilter(this);
+    }
+
     applyTheme();
 }
 
@@ -177,6 +184,48 @@ void ConfirmOverlay::closeOverlay()
     m_open = false;
     hide();
     if (parentWidget()) parentWidget()->setFocus(Qt::OtherFocusReason);
+    emit closed();
+}
+
+void ConfirmOverlay::focusNextChildInOverlay(bool forward)
+{
+    const QList<QWidget *> order = QList<QWidget *>() << m_closeBtn << m_cancelBtn << m_deleteBtn;
+    QWidget *current = QApplication::focusWidget();
+    if (!current) current = focusWidget();
+    int idx = -1;
+    for (int i = 0; i < order.size(); ++i) {
+        if (current == order[i] || (current && order[i]->isAncestorOf(current))) {
+            idx = i;
+            break;
+        }
+    }
+    const int next = idx < 0
+                         ? (forward ? 0 : order.size() - 1)
+                         : (idx + (forward ? 1 : -1) + order.size()) % order.size();
+    order[next]->setFocus(forward ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+}
+
+bool ConfirmOverlay::eventFilter(QObject *watched, QEvent *event)
+{
+    QWidget *w = qobject_cast<QWidget *>(watched);
+    if (event->type() == QEvent::KeyPress && w && (w == this || isAncestorOf(w))) {
+        if (QApplication::activePopupWidget())
+            return QWidget::eventFilter(watched, event);
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->key() == Qt::Key_Tab) {
+            focusNextChildInOverlay(true);
+            return true;
+        }
+        if (ke->key() == Qt::Key_Backtab) {
+            focusNextChildInOverlay(false);
+            return true;
+        }
+        if (ke->key() == Qt::Key_Escape) {
+            closeOverlay();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void ConfirmOverlay::refreshFonts()
@@ -214,7 +263,17 @@ void ConfirmOverlay::resizeEvent(QResizeEvent *event)
 
 void ConfirmOverlay::mousePressEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton) closeOverlay();
+    if (event->button() == Qt::LeftButton &&
+        (!m_card || !m_card->geometry().contains(event->pos()))) {
+        closeOverlay();
+    }
+    event->accept();
+}
+
+void ConfirmOverlay::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    // Do not treat the second click of a double click as a fresh scrim click
+    // (which could close a newly opened overlay or fall through underneath).
     event->accept();
 }
 

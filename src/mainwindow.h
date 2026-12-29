@@ -3,7 +3,10 @@
 #include "appstate.h"
 #include "icondraw.h"
 
+#include <QHash>
+#include <QSet>
 #include <QWidget>
+#include <memory>
 
 class QFileSystemWatcher;
 class QToolButton;
@@ -36,6 +39,7 @@ public:
     void devOpenSettings();
     void devWindowDragStart(const QPoint &globalCursor);
     void devWindowDragMove(const QPoint &globalCursor);
+    void setLaunchAtLoginValueName(const QString &valueName);
     void devWindowDragEnd();
     void devDockPoll(const QPoint &globalCursor);
     void devSetDockPollingEnabled(bool enabled);
@@ -64,9 +68,14 @@ private:
     void refreshAll();
     void updateChrome();
     void clearSearchSilently();
-    void startGroupScan(const QString &groupId);
-    void applyGroupScan(const QString &groupId, const Group &scanned);
+    void startGroupScan(const QString &groupId, bool clearExisting = true);
+    void applyGroupScan(const QString &groupId, const Group &scanned, qint64 generation);
     bool anyOverlayOpen() const;
+    void setConfigWarning(const QString &shortText, const QString &detail = QString());
+    void showTransientStatus(const QString &message);
+    QString launchAtLoginCommand() const;
+    bool readLaunchAtLoginEnabled() const;
+    bool writeLaunchAtLoginEnabled(bool enabled, QString *error);
 
     void onGroupViewToggleRequested(const QString &groupId);
     void onGroupsReordered(const QStringList &orderedGroupIds);
@@ -86,6 +95,8 @@ private:
     void onEmptyAction(const QString &action);
     void onSearchChanged(const QString &text);
     void onWatcherTriggered();
+    void onOverlayOpened();
+    void onOverlayClosed();
     void showWindowFromTray();
     void hideToTray();
     void applyAlwaysOnTop(bool pinned);
@@ -107,8 +118,15 @@ private:
     int dockHiddenY() const;
 
     enum class DockState { None, Top };
+    struct ScanContext;
     AppState m_state;
     QString m_query;
+    QString m_configWarning;
+    QString m_configWarningDetail;
+    bool m_configWriteProtected = false;
+    QString m_statusNotice;
+    int m_noticeSerial = 0;
+    QString m_launchAtLoginValueName = QStringLiteral("MyDesk");
     bool m_enableTray = true;
     bool m_quitting = false;
     bool m_trayHintShown = false;
@@ -132,6 +150,12 @@ private:
     QTimer *m_watchTimer = nullptr;
     QShortcut *m_escapeShortcut = nullptr;
     QVector<QThread *> m_scanThreads;
+    QHash<QString, qint64> m_scanGeneration;
+    QSet<QString> m_rescanRequested;
+    QTimer *m_watchHealthTimer = nullptr;
+    qint64 m_nextScanGeneration = 0;
+    std::shared_ptr<ScanContext> m_scanContext;
+    int m_trayRetryCount = 0;
 
     DockState m_dockState = DockState::None;
     bool m_dockCollapsed = false;

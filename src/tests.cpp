@@ -3,16 +3,19 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QPainter>
 #include <QPixmap>
 #include <QSettings>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QThread>
 #include <QUuid>
 
 #include <windows.h>
@@ -68,6 +71,55 @@ int countResolvedLinks(const AppState &state)
     return n;
 }
 
+QByteArray utf16Bytes(const QString &text, bool littleEndian)
+{
+    QByteArray out;
+    out.reserve(text.size() * 2);
+    for (const QChar c : text) {
+        const ushort u = c.unicode();
+        if (littleEndian) {
+            out.append(static_cast<char>(u & 0xFF));
+            out.append(static_cast<char>((u >> 8) & 0xFF));
+        } else {
+            out.append(static_cast<char>((u >> 8) & 0xFF));
+            out.append(static_cast<char>(u & 0xFF));
+        }
+    }
+    return out;
+}
+
+AppState populatedState(const QString &configPath)
+{
+    AppState state;
+    state.configPath = configPath;
+    state.viewMode = ViewMode::Grid;
+    state.pinned = true;
+    state.fontFamily = QStringLiteral("KeepFont");
+    state.fontSize = 15;
+    Group g;
+    g.id = QStringLiteral("g-keep");
+    g.name = QStringLiteral("保留分组");
+    g.path = QStringLiteral("D:\\KeepDir");
+    g.color = QStringLiteral("#123456");
+    state.groups.append(g);
+    return state;
+}
+
+bool unchangedState(const AppState &state, const AppState &snapshot)
+{
+    return state.configPath == snapshot.configPath &&
+           state.viewMode == snapshot.viewMode &&
+           state.pinned == snapshot.pinned &&
+           state.fontFamily == snapshot.fontFamily &&
+           state.fontSize == snapshot.fontSize &&
+           state.groups.size() == snapshot.groups.size() &&
+           !state.groups.isEmpty() &&
+           state.groups[0].id == snapshot.groups[0].id &&
+           state.groups[0].name == snapshot.groups[0].name &&
+           state.groups[0].path == snapshot.groups[0].path &&
+           state.groups[0].color == snapshot.groups[0].color;
+}
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -83,8 +135,13 @@ int main(int argc, char *argv[])
         AppState state;
         state.configPath = QDir(QStringLiteral(MYDESK_SAMPLE_DIR)).filePath(QStringLiteral("config.json"));
         QString error;
-        check(Backend::loadConfig(state, &error) == Backend::LoadResult::Loaded, QStringLiteral("sample config loads"));
+        const Backend::LoadResult sampleLoad = Backend::loadConfig(state, &error);
+        check(sampleLoad == Backend::LoadResult::Loaded, QStringLiteral("sample config loads"));
         check(state.groups.size() == 5, QStringLiteral("sample has 5 groups"));
+        if (sampleLoad != Backend::LoadResult::Loaded || state.groups.size() < 2) {
+            QTextStream(stdout) << "FATAL: sample config unavailable; skipping dependent checks\n";
+            return 1;
+        }
 
         Backend::scanAllGroups(state);
 
@@ -136,6 +193,10 @@ int main(int argc, char *argv[])
         reloaded.configPath = state.configPath;
         check(Backend::loadConfig(reloaded, &error) == Backend::LoadResult::Loaded, QStringLiteral("reloaded config loads"));
         check(reloaded.groups.size() == 6, QStringLiteral("reloaded 6 groups"));
+        if (reloaded.groups.size() < 2) {
+            QTextStream(stdout) << "FATAL: round-trip groups missing; aborting safely\n";
+            return 1;
+        }
         check(reloaded.groups.last().name == QStringLiteral("日常工具"), QStringLiteral("new group name persisted"));
         check(reloaded.groups.last().path == QDir::toNativeSeparators(QDir(tempDir).filePath(QStringLiteral("daily"))),
               QStringLiteral("new group path persisted"));
@@ -175,6 +236,10 @@ int main(int argc, char *argv[])
         const QString gid = Backend::createGroup(state, QStringLiteral("测试分组"), dir);
         check(!gid.isEmpty(), QStringLiteral("temp group created"));
         Backend::scanAllGroups(state);
+        if (state.groups.isEmpty()) {
+            check(false, QStringLiteral("temp group missing after createGroup"));
+            return 1;
+        }
         const Group &g = state.groups.last();
         check(g.exists, QStringLiteral("temp group exists"));
         check(g.apps.size() == 3, QStringLiteral("temp group has 3 shortcut entries"));
@@ -216,12 +281,29 @@ int main(int argc, char *argv[])
         SetFileAttributesW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(hiddenPath).utf16()),
                            FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
 
+        // SYSTEM-only file (without HIDDEN) must also be excluded explicitly.
+        const QString systemOnlyPath = QDir(dir).filePath(QStringLiteral("SystemOnly.cfg"));
+        QFile systemOnly(systemOnlyPath);
+        check(systemOnly.open(QIODevice::WriteOnly), QStringLiteral("write system-only test file"));
+        systemOnly.write("system");
+        systemOnly.close();
+        const DWORD sysAttrOk = SetFileAttributesW(
+            reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(systemOnlyPath).utf16()),
+            FILE_ATTRIBUTE_SYSTEM);
+        check(sysAttrOk != 0, QStringLiteral("set FILE_ATTRIBUTE_SYSTEM on test file"));
+        const DWORD sysAttrs = GetFileAttributesW(
+            reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(systemOnlyPath).utf16()));
+        check(sysAttrs != INVALID_FILE_ATTRIBUTES &&
+                  (sysAttrs & FILE_ATTRIBUTE_SYSTEM) && !(sysAttrs & FILE_ATTRIBUTE_HIDDEN),
+              QStringLiteral("test file has SYSTEM attribute only"));
+
         AppState state;
         state.configPath = QDir(tempDir).filePath(QStringLiteral("all-types-config.json"));
         Backend::createGroup(state, QStringLiteral("全部类型"), dir);
         Backend::scanAllGroups(state);
-        const Group &g = state.groups.last();
-        check(g.apps.size() == names.size(), QStringLiteral("all visible file types are scanned"));
+        check(!state.groups.isEmpty(), QStringLiteral("all-types group exists"));
+        check(!state.groups.isEmpty() && state.groups.last().apps.size() == names.size(),
+              QStringLiteral("all visible file types are scanned"));
         check(findByName(state, QStringLiteral("Notes.txt")) != nullptr,
               QStringLiteral("generic file keeps full filename with extension"));
         check(findByName(state, QStringLiteral("Notes.txt")) &&
@@ -232,6 +314,109 @@ int main(int argc, char *argv[])
               QStringLiteral("extensionless file category"));
         check(findByName(state, QStringLiteral("desktop.ini")) == nullptr,
               QStringLiteral("hidden/system files stay excluded"));
+        check(findByName(state, QStringLiteral("SystemOnly.cfg")) == nullptr,
+              QStringLiteral("system-only (non-hidden) file is excluded"));
+
+        // Restore attributes so QTemporaryDir cleanup never fails.
+        SetFileAttributesW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(systemOnlyPath).utf16()),
+                           FILE_ATTRIBUTE_NORMAL);
+        SetFileAttributesW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(hiddenPath).utf16()),
+                           FILE_ATTRIBUTE_NORMAL);
+    }
+
+    // --- 4c. .url encodings: UTF-16LE/BE BOM, UTF-8 BOM, BOM-less UTF-8 -----
+    {
+        const QString dir = QDir(tempDir).filePath(QStringLiteral("url-encodings"));
+        QDir().mkpath(dir);
+        struct UrlCase { QString fileName; QString url; QByteArray bytes; };
+        const QString leUrl = QStringLiteral("https://example.com/%E8%B7%AF%E5%BE%84/%E4%B8%AD%E6%96%87?q=%E5%80%BC#%E6%AE%B5");
+        const QString rawUnicodeUrl = QString::fromUtf8("https://example.com/\xE8\xB7\xAF\xE5\xBE\x84?x=\xE4\xB8\xAD\xE6\x96\x87");
+        const UrlCase cases[] = {
+            {QStringLiteral("Utf16Le.url"), leUrl,
+             QByteArray("\xFF\xFE", 2) + utf16Bytes(QStringLiteral("[InternetShortcut]\r\nURL=") + leUrl + QStringLiteral("\r\n"), true)},
+            {QStringLiteral("Utf16Be.url"), rawUnicodeUrl,
+             QByteArray("\xFE\xFF", 2) + utf16Bytes(QStringLiteral("[InternetShortcut]\r\nURL=") + rawUnicodeUrl + QStringLiteral("\r\n"), false)},
+            {QStringLiteral("Utf8Bom.url"), rawUnicodeUrl,
+             QByteArray("\xEF\xBB\xBF", 3) + (QStringLiteral("[InternetShortcut]\r\nURL=") + rawUnicodeUrl + QStringLiteral("\r\n")).toUtf8()},
+            {QStringLiteral("Utf8NoBom.url"), rawUnicodeUrl,
+             (QStringLiteral("[InternetShortcut]\r\nURL=") + rawUnicodeUrl + QStringLiteral("\r\n")).toUtf8()},
+        };
+        for (const UrlCase &c : cases) {
+            QFile f(QDir(dir).filePath(c.fileName));
+            check(f.open(QIODevice::WriteOnly), QStringLiteral("write encoded .url ") + c.fileName);
+            f.write(c.bytes);
+            f.close();
+        }
+
+        AppState state;
+        Backend::createGroup(state, QStringLiteral("网址编码"), dir);
+        Backend::scanAllGroups(state);
+        for (const UrlCase &c : cases) {
+            const QString baseName = QFileInfo(c.fileName).completeBaseName();
+            const AppEntry *entry = findByName(state, baseName);
+            check(entry != nullptr, QStringLiteral("encoded .url scanned: ") + baseName);
+            check(entry && entry->target == c.url,
+                  QStringLiteral("encoded .url target exact: ") + baseName);
+            check(entry && entry->target.startsWith(QStringLiteral("https://")) && !entry->target.startsWith(QChar(0xFEFF)),
+                  QStringLiteral("encoded .url target strips BOM: ") + baseName);
+        }
+    }
+
+    // --- 4d. loadConfig failure preserves caller state ---------------------
+    {
+        QString error;
+        AppState state = populatedState(QDir(tempDir).filePath(QStringLiteral("corrupt.json")));
+        const AppState snapshot = state;
+
+        {
+            QFile f(state.configPath);
+            check(f.open(QIODevice::WriteOnly), QStringLiteral("write corrupt config"));
+            f.write("{ \"groups\": [ broken json");
+        }
+        check(Backend::loadConfig(state, &error) == Backend::LoadResult::Error,
+              QStringLiteral("corrupt JSON returns Error"));
+        check(!error.isEmpty() && unchangedState(state, snapshot),
+              QStringLiteral("corrupt JSON leaves existing state intact"));
+
+        {
+            QFile f(state.configPath);
+            check(f.open(QIODevice::WriteOnly | QIODevice::Truncate), QStringLiteral("rewrite config as array"));
+            f.write("[]");
+        }
+        error.clear();
+        check(Backend::loadConfig(state, &error) == Backend::LoadResult::Error,
+              QStringLiteral("non-object JSON array returns Error"));
+        check(!error.isEmpty() && !error.contains(QStringLiteral("no error occurred"), Qt::CaseInsensitive),
+              QStringLiteral("non-object JSON error message is meaningful"));
+        check(unchangedState(state, snapshot),
+              QStringLiteral("non-object JSON leaves existing state intact"));
+
+        // Exclusive file lock forces file open failure -> Error without touching state.
+        const QString lockedPath = QDir(tempDir).filePath(QStringLiteral("locked.json"));
+        {
+            QFile f(lockedPath);
+            check(f.open(QIODevice::WriteOnly), QStringLiteral("write locked config"));
+            f.write("{\"groups\":[]}");
+        }
+        HANDLE lockHandle = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(lockedPath).utf16()),
+                                        GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        check(lockHandle != INVALID_HANDLE_VALUE, QStringLiteral("open config with exclusive lock"));
+        AppState lockedState = populatedState(lockedPath);
+        const AppState lockedSnapshot = lockedState;
+        check(Backend::loadConfig(lockedState, &error) == Backend::LoadResult::Error,
+              QStringLiteral("unopenable config returns Error"));
+        check(unchangedState(lockedState, lockedSnapshot),
+              QStringLiteral("file open failure leaves existing state intact"));
+        if (lockHandle != INVALID_HANDLE_VALUE) CloseHandle(lockHandle);
+
+        // Missing file still resets state to defaults and returns Missing.
+        AppState missingState = populatedState(QDir(tempDir).filePath(QStringLiteral("missing-reset.json")));
+        const QString missingConfigPath = missingState.configPath;
+        check(Backend::loadConfig(missingState, &error) == Backend::LoadResult::Missing,
+              QStringLiteral("missing config still returns Missing"));
+        check(missingState.groups.isEmpty() && missingState.configPath == missingConfigPath &&
+                  !missingState.pinned && missingState.viewMode == ViewMode::List && missingState.fontSize == 12,
+              QStringLiteral("missing config resets state to defaults keeping configPath"));
     }
 
     // --- 5. Launch / folder error handling / normalization ----------------
@@ -242,12 +427,55 @@ int main(int argc, char *argv[])
         QString error;
         check(Backend::launchEntry(exitEntry, &error), QStringLiteral("ShellExecuteW launches cmd /c exit"));
 
+        // Fallback from missing filePath to entry.target passes arguments and uses target dir as CWD.
+        const QString scriptDir = QDir(tempDir).filePath(QStringLiteral("launch-target-dir"));
+        QDir().mkpath(scriptDir);
+        const QString scriptPath = QDir(scriptDir).filePath(QStringLiteral("fallback-test.cmd"));
+        const QString outPath = QDir(tempDir).filePath(QStringLiteral("launch-fallback-out.txt"));
+        {
+            QFile script(scriptPath);
+            check(script.open(QIODevice::WriteOnly), QStringLiteral("write launch fallback script"));
+            script.write(("@echo off\r\n> \"" + QDir::toNativeSeparators(outPath) +
+                          "\" echo %CD%\r\n>> \"" + QDir::toNativeSeparators(outPath) +
+                          "\" echo %1\r\n").toLocal8Bit());
+        }
+        AppEntry fallbackEntry;
+        fallbackEntry.filePath = QDir(tempDir).filePath(QStringLiteral("missing-dir/nonexistent.exe"));
+        fallbackEntry.target = scriptPath;
+        fallbackEntry.arguments = QStringLiteral("arg-token-42");
+        fallbackEntry.workingDir = QDir(tempDir).filePath(QStringLiteral("missing-workdir"));
+        QFile::remove(outPath);
+        check(Backend::launchEntry(fallbackEntry, &error), QStringLiteral("launchEntry falls back to target"));
+
+        QElapsedTimer timer;
+        timer.start();
+        QStringList outLines;
+        while (timer.elapsed() < 8000) {
+            QFile out(outPath);
+            if (out.open(QIODevice::ReadOnly)) {
+                const QString content = QString::fromLocal8Bit(out.readAll());
+                outLines = content.split(QRegularExpression(QStringLiteral("\\r?\\n")), Qt::SkipEmptyParts);
+                if (outLines.size() >= 2) break;
+            }
+            QThread::msleep(50);
+        }
+        check(outLines.size() >= 2, QStringLiteral("launch fallback script wrote output"));
+        if (outLines.size() >= 2) {
+            check(QDir::cleanPath(outLines[0]).compare(QDir::cleanPath(scriptDir), Qt::CaseInsensitive) == 0,
+                  QStringLiteral("launch fallback uses target directory as working dir"));
+            check(outLines[1].trimmed() == QStringLiteral("arg-token-42"),
+                  QStringLiteral("launch fallback passes entry.arguments"));
+        }
+
         check(!Backend::openFolder(QDir(tempDir).filePath(QStringLiteral("nope")), &error),
               QStringLiteral("openFolder rejects missing directory"));
         check(!error.isEmpty(), QStringLiteral("openFolder returns error text"));
 
-        check(Backend::normalizedId(QStringLiteral("D:\\Apps\\Demo.lnk")) == QStringLiteral("D:/Apps/Demo.lnk"),
-              QStringLiteral("normalizedId uses forward slashes"));
+        check(Backend::normalizedId(QStringLiteral("D:\\Apps\\Demo.lnk")) == QStringLiteral("d:/apps/demo.lnk"),
+              QStringLiteral("normalizedId uses forward slashes and lowercase"));
+        check(Backend::normalizedId(QStringLiteral("D:\\Apps\\Demo.lnk")) ==
+                  Backend::normalizedId(QStringLiteral("d:/apps/demo.lnk")),
+              QStringLiteral("normalizedId treats case variants as equal"));
     }
 
     // --- 5b. Remove group: drops config entry only, keeps mapped directory ---
