@@ -7,7 +7,6 @@
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QKeyEvent>
-#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -1345,21 +1344,6 @@ void AppListView::Private::paint(QPainter &p)
         const qreal sTop = s.top - scroll;
         const qreal sBot = s.bottom - scroll;
         if (sBot <= 32.0 || sTop >= q->height()) continue;
-
-        const qreal bodyTop = s.bodyTop - scroll;
-        const qreal bodyBottom = s.bottom - scroll;
-        if (!s.collapsed && bodyBottom > bodyTop) {
-            // Per-group vertical gradient anchored to the body (moves with scrolling),
-            // rather than pure white across the whole canvas. Sticky headers paint over it.
-            QLinearGradient bodyGradient(QPointF(0.0, bodyTop), QPointF(0.0, bodyBottom));
-            bodyGradient.setColorAt(0.0, c.groupBodyTop);
-            bodyGradient.setColorAt(1.0, c.groupBodyBottom);
-            p.save();
-            p.setRenderHint(QPainter::Antialiasing, false);
-            p.fillRect(QRectF(0.0, bodyTop, contentWidth, bodyBottom - bodyTop), bodyGradient);
-            p.fillRect(QRectF(0.0, bodyBottom - 1.0, contentWidth, 1.0), c.line);
-            p.restore();
-        }
 
         if (s.isGroup && !s.collapsed && (s.emptyGroup || s.invalidGroup || s.scanning)) {
             paintEmptyGroup(p, c, s, i);

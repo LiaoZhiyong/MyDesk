@@ -12,6 +12,7 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFontMetrics>
 #include <QJsonArray>
@@ -55,6 +56,17 @@ QString sampleConfigPath()
     return QDir(QStringLiteral(MYDESK_SAMPLE_DIR)).filePath(QStringLiteral("config.json"));
 }
 
+bool waitForRowCount(AppListView *view, int expected, int timeoutMs = 6000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < timeoutMs) {
+        if (view->visibleRowCount() == expected) return true;
+        QTest::qWait(30);
+    }
+    return view->visibleRowCount() == expected;
+}
+
 void doubleClickWidget(QWidget *widget, const QPoint &pos)
 {
     // QTest::mouseDClick(QWidget*) emits only a bare MouseButtonDblClick without the
@@ -64,9 +76,11 @@ void doubleClickWidget(QWidget *widget, const QPoint &pos)
     const QPointF globalPos(widget->mapToGlobal(pos));
     QMouseEvent dbl(QEvent::MouseButtonDblClick, QPointF(pos), globalPos,
                     Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    dbl.setTimestamp(static_cast<ulong>(++QTest::lastMouseTimestamp));
     QApplication::sendEvent(widget, &dbl);
     QMouseEvent rel(QEvent::MouseButtonRelease, QPointF(pos), globalPos,
                     Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    rel.setTimestamp(static_cast<ulong>(++QTest::lastMouseTimestamp));
     QApplication::sendEvent(widget, &rel);
 }
 
@@ -444,16 +458,16 @@ int main(int argc, char *argv[])
         auto *overlay = w.findChild<AddGroupOverlay *>(QStringLiteral("addGroupOverlay"));
         check(!w.findChild<QWidget *>(QStringLiteral("viewToggle")) && view && search && addGroup && overlay,
               QStringLiteral("window: children exist without global view toggle"));
-        check(view->visibleRowCount() == 32, QStringLiteral("window: list shows 32 rows"));
+        check(waitForRowCount(view, 32), QStringLiteral("window: async initial scan loads 32 rows"));
 
         // search and Escape
         search->setFocus(Qt::OtherFocusReason);
         search->setText(QStringLiteral("设计"));
         QTest::qWait(40);
-        check(view->visibleRowCount() == 6, QStringLiteral("window: search 设计 shows 6 rows"));
+        check(waitForRowCount(view, 6), QStringLiteral("window: search 设计 shows 6 rows"));
         QTest::keyClick(search, Qt::Key_Escape);
         QTest::qWait(40);
-        check(search->text().isEmpty() && view->visibleRowCount() == 32, QStringLiteral("window: Escape clears search"));
+        check(search->text().isEmpty() && waitForRowCount(view, 32), QStringLiteral("window: Escape clears search"));
 
         // per-group view toggle on the first group header saves only that group's mode
         const QPoint viewBtnPos(view->width() - 76, 16);
@@ -631,12 +645,16 @@ int main(int argc, char *argv[])
             check(overlay && !overlay->isOpen(), QStringLiteral("settings: overlay starts closed"));
 
             // TitleBar buttons (0=settings, 1=pin, 2=close) are painted at fixed 28x28 rects.
+            check(overlay->fontCombo()->count() == 1,
+                  QStringLiteral("settings: system fonts are not enumerated before first open"));
             const qreal closeX = titleBar->width() - 36.0;
             const qreal settingsCenterX = (closeX - 29.0 - 36.0) + 14.0;
             QTest::mouseClick(titleBar, Qt::LeftButton, Qt::NoModifier,
                               QPoint(qRound(settingsCenterX), 20));
             QTest::qWait(60);
             check(overlay->isOpen(), QStringLiteral("settings: clicking title bar settings button opens overlay"));
+            check(overlay->fontCombo()->count() > 1,
+                  QStringLiteral("settings: opening settings populates installed font candidates"));
 
             check(overlay->fontCombo()->currentData().toString().isEmpty()
                       && overlay->fontSizeSpin()->value() == 12,
@@ -755,7 +773,7 @@ int main(int argc, char *argv[])
         auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
         auto *confirm = w.findChild<ConfirmOverlay *>(QStringLiteral("confirmOverlay"));
         check(view && confirm, QStringLiteral("delete: children exist"));
-        check(view->visibleRowCount() == 32, QStringLiteral("delete: list starts with 32 rows"));
+        check(waitForRowCount(view, 32), QStringLiteral("delete: async initial scan loads 32 rows first"));
 
         // click delete icon (rightmost header button) on first group header opens confirm overlay
         clickHeaderButton(view, QPoint(396, 16));
@@ -776,7 +794,7 @@ int main(int argc, char *argv[])
         QTest::mouseClick(del, Qt::LeftButton);
         QTest::qWait(150);
         check(!confirm->isOpen(), QStringLiteral("delete: overlay closed after confirm"));
-        check(view->visibleRowCount() == 25, QStringLiteral("delete: group rows removed from view"));
+        check(waitForRowCount(view, 25), QStringLiteral("delete: group rows removed from view"));
         check(QDir(workDir).exists(), QStringLiteral("delete: mapped directory untouched"));
 
         {
@@ -1174,11 +1192,11 @@ int main(int argc, char *argv[])
         const QColor topColor = pixelAt(2.0, 38.0);
         // Body bottom = header 32 + top pad 3 + 4*42 + bottom pad 4 = 207.
         const QColor bottomColor = pixelAt(2.0, 200.0);
-        check(topColor != bottomColor && topColor.red() + 3 <= bottomColor.red() &&
-                  bottomColor.red() < 255,
-              QStringLiteral("group-gradient: body transitions from tinted mint-white to warm off-white"));
+        check(topColor == bottomColor && topColor == Theme::colors().windowBg &&
+                  topColor.red() >= 248,
+              QStringLiteral("group-body-bg: body uses uniform near-white background without gradient"));
         check(pixelAt(2.0, 16.0) == Theme::colors().groupBg,
-              QStringLiteral("group-gradient: group header keeps its solid header background"));
+              QStringLiteral("group-body-bg: group header keeps its solid header background"));
         view.hide();
     }
 
@@ -1291,6 +1309,7 @@ int main(int argc, char *argv[])
         auto *search = w.findChild<QLineEdit *>(QStringLiteral("searchInput"));
         auto *titleBar = w.findChild<TitleBar *>(QStringLiteral("titleBar"));
         auto *ov = w.findChild<AddGroupOverlay *>(QStringLiteral("addGroupOverlay"));
+        check(waitForRowCount(view, 32), QStringLiteral("overlay-focus: initial async scan completes before overlay"));
         w.devOpenAddGroup();
         QTest::qWait(30);
         check(!search->isEnabled() && !view->isEnabled() && !titleBar->isEnabled(),
@@ -1402,7 +1421,7 @@ int main(int argc, char *argv[])
         w.show();
         QTest::qWait(80);
         auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
-        check(view->visibleRowCount() == 1, QStringLiteral("watch: initial scan shows one item"));
+        check(waitForRowCount(view, 1), QStringLiteral("watch: initial async scan shows one item"));
 
         // Keep changing every 120ms (<350ms debounce interval): throttling must still refresh.
         bool refreshedWhileBusy = false;
@@ -1567,6 +1586,26 @@ int main(int argc, char *argv[])
                   QStringLiteral("placement: remember=false mode leaves config free of window state"));
             w.hide();
         }
+    }
+
+    // 5i. Initial startup scan runs asynchronously and signals when background work is done.
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("async-init.json"));
+        QFile::copy(sampleConfigPath(), configPath);
+        MainWindow w(configPath, false);
+        w.devSetDockPollingEnabled(false);
+        check(!w.initialScansComplete(), QStringLiteral("startup-async: constructor returns before directory scan completes"));
+        w.show();
+        bool completed = false;
+        for (int i = 0; i < 100 && !completed; ++i) {
+            QTest::qWait(40);
+            completed = w.initialScansComplete();
+        }
+        auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
+        check(completed && waitForRowCount(view, 32),
+              QStringLiteral("startup-async: background initial scans finish and populate view"));
+        w.hide();
     }
 
     QTextStream(stdout) << "UI RESULT: " << g_pass << " passed, " << g_fail << " failed\n";

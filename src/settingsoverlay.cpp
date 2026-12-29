@@ -422,43 +422,8 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     m_fontCombo = new FlatComboBox(m_card);
     m_fontCombo->setObjectName(QStringLiteral("settingsFontCombo"));
     m_fontCombo->setFixedHeight(34);
+    // Enumerating system fonts is deferred to the first open() so startup stays fast.
     m_fontCombo->addItem(QStringLiteral("默认字体"), QString());
-    const QStringList candidates = {
-        QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("微软雅黑"),
-        QStringLiteral("DengXian"),
-        QStringLiteral("等线"),
-        QStringLiteral("SimHei"),
-        QStringLiteral("黑体"),
-        QStringLiteral("SimSun"),
-        QStringLiteral("宋体"),
-        QStringLiteral("KaiTi"),
-        QStringLiteral("楷体"),
-        QStringLiteral("FangSong"),
-        QStringLiteral("仿宋"),
-        QStringLiteral("Segoe UI"),
-        QStringLiteral("Consolas"),
-        QStringLiteral("Cascadia Mono"),
-        QStringLiteral("Arial")
-    };
-    const QStringList installed = QFontDatabase().families();
-    auto hasFamily = [&installed](const QString &name) {
-        for (const QString &f : installed) {
-            if (f.compare(name, Qt::CaseInsensitive) == 0) return true;
-        }
-        return false;
-    };
-    for (const QString &family : candidates) {
-        if (!hasFamily(family)) continue;
-        bool duplicate = false;
-        for (int i = 0; i < m_fontCombo->count(); ++i) {
-            if (m_fontCombo->itemData(i).toString().compare(family, Qt::CaseInsensitive) == 0) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (!duplicate) m_fontCombo->addItem(family, family);
-    }
     fontRow->addWidget(m_fontCombo, 1);
 
     m_sizeLabel = new QLabel(QStringLiteral("字号"), m_card);
@@ -606,9 +571,54 @@ void SettingsOverlay::refreshFonts()
     relayout();
 }
 
+void SettingsOverlay::ensureFontCandidates()
+{
+    if (m_fontCandidatesLoaded) return;
+    m_fontCandidatesLoaded = true;
+
+    const QStringList candidates = {
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("微软雅黑"),
+        QStringLiteral("DengXian"),
+        QStringLiteral("等线"),
+        QStringLiteral("SimHei"),
+        QStringLiteral("黑体"),
+        QStringLiteral("SimSun"),
+        QStringLiteral("宋体"),
+        QStringLiteral("KaiTi"),
+        QStringLiteral("楷体"),
+        QStringLiteral("FangSong"),
+        QStringLiteral("仿宋"),
+        QStringLiteral("Segoe UI"),
+        QStringLiteral("Consolas"),
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Arial")
+    };
+    const QStringList installed = QFontDatabase().families();
+    for (const QString &family : candidates) {
+        bool installedMatch = false;
+        for (const QString &name : installed) {
+            if (name.compare(family, Qt::CaseInsensitive) == 0) {
+                installedMatch = true;
+                break;
+            }
+        }
+        if (!installedMatch) continue;
+        bool duplicate = false;
+        for (int i = 0; i < m_fontCombo->count(); ++i) {
+            if (m_fontCombo->itemData(i).toString().compare(family, Qt::CaseInsensitive) == 0) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (!duplicate) m_fontCombo->addItem(family, family);
+    }
+}
+
 void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchAtLogin)
 {
     m_loading = true;
+    ensureFontCandidates();
     int idx = m_fontCombo->findData(fontFamily);
     if (idx < 0 && !fontFamily.trimmed().isEmpty()) {
         m_fontCombo->addItem(fontFamily, fontFamily);

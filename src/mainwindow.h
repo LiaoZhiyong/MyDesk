@@ -28,10 +28,11 @@ class TitleBar;
 class MainWindow : public QWidget {
 public:
     explicit MainWindow(const QString &configPath, bool enableTray = true, QWidget *parent = nullptr,
-                        bool rememberWindowPlacement = true);
+                        bool rememberWindowPlacement = true, bool asyncInitialScan = true);
     ~MainWindow() override;
 
     void flushWindowState();
+    bool initialScansComplete() const { return m_initialScanIds.isEmpty(); }
 
     // Small hooks used by the offscreen screenshot mode and backend tests.
     void setCardSize(int width, int height);
@@ -57,7 +58,6 @@ protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void changeEvent(QEvent *event) override;
-    bool event(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -108,7 +108,6 @@ private:
     void showWindowFromTray();
     void hideToTray();
     void applyAlwaysOnTop(bool pinned);
-    void scheduleTopmostReassert();
 
     void setupDockBehavior();
     void beginWindowDrag(const QPoint &globalCursor);
@@ -138,9 +137,10 @@ private:
     QString m_launchAtLoginValueName = QStringLiteral("MyDesk");
     bool m_enableTray = true;
     bool m_rememberWindowPlacement = true;
+    bool m_asyncInitialScan = true;
+    QSet<QString> m_initialScanIds;
     bool m_placementReady = false;
     bool m_quitting = false;
-    bool m_topmostReassertPending = false;
     bool m_trayHintShown = false;
     int m_desiredWidth = 380;
     int m_desiredHeight = 820;

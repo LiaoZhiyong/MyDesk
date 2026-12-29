@@ -11,8 +11,46 @@
 
 #include <windows.h>
 
+namespace {
+
+// Briefly prioritize process startup and Qt/initial group loading, then return to normal
+// so a resident tray launcher never competes with user work at high priority.
+class StartupPriorityGuard {
+public:
+    StartupPriorityGuard()
+    {
+        m_process = GetCurrentProcess();
+        m_thread = GetCurrentThread();
+        m_originalClass = GetPriorityClass(m_process);
+        const BOOL okP = SetPriorityClass(m_process, HIGH_PRIORITY_CLASS);
+        if (okP) m_processBoosted = true;
+        if (SetThreadPriority(m_thread, THREAD_PRIORITY_ABOVE_NORMAL)) m_threadBoosted = true;
+    }
+    ~StartupPriorityGuard() { release(); }
+
+    void release()
+    {
+        if (m_released) return;
+        m_released = true;
+        if (m_processBoosted)
+            SetPriorityClass(m_process, m_originalClass ? m_originalClass : NORMAL_PRIORITY_CLASS);
+        if (m_threadBoosted) SetThreadPriority(m_thread, THREAD_PRIORITY_NORMAL);
+    }
+
+private:
+    HANDLE m_process = nullptr;
+    HANDLE m_thread = nullptr;
+    DWORD m_originalClass = NORMAL_PRIORITY_CLASS;
+    bool m_processBoosted = false;
+    bool m_threadBoosted = false;
+    bool m_released = false;
+};
+
+} // namespace
+
 int main(int argc, char *argv[])
 {
+    StartupPriorityGuard priorityGuard;
     // Font rendering is chosen by scale in Theme::applyFontRendering(): GDI ClearType
     // with full hinting at integer DPI scales (100%) and DirectWrite at fractional scales (125%).
     // QT_QPA_PLATFORM=windows:fontengine=freetype still overrides for comparison.
@@ -86,7 +124,8 @@ int main(int argc, char *argv[])
         }
     }
 
-    MainWindow window(configPath, enableTray, nullptr, !captureMode);
+    // A second instance exits through the single-instance branch and restores priority via RAII.
+    MainWindow window(configPath, enableTray, nullptr, !captureMode, !captureMode);
 
     if (captureMode && parser.isSet(heightOpt)) {
         bool ok = false;
@@ -95,6 +134,23 @@ int main(int argc, char *argv[])
     }
 
     window.show();
+
+    if (captureMode) {
+        priorityGuard.release();
+    } else {
+        auto *restoreTimer = new QTimer(&app);
+        restoreTimer->setInterval(80);
+        QObject::connect(restoreTimer, &QTimer::timeout, &app, [&window, &priorityGuard, restoreTimer]() {
+            if (window.initialScansComplete()) {
+                priorityGuard.release();
+                restoreTimer->stop();
+                restoreTimer->deleteLater();
+            }
+        });
+        restoreTimer->start();
+        // Hard safety net: never keep elevated priority longer than 8 seconds.
+        QTimer::singleShot(8000, &app, [&priorityGuard]() { priorityGuard.release(); });
+    }
 
     if (captureMode) {
         if (parser.isSet(viewOpt)) {

@@ -15,8 +15,6 @@ struct Colors {
     QColor panel;
     QColor groupBg;
     QColor groupBgHover;
-    QColor groupBodyTop;
-    QColor groupBodyBottom;
     QColor line;
     QColor lineStrong;
     QColor text;
@@ -58,8 +56,6 @@ inline const Colors &light()
         rgba(255, 255, 255),   // panel
         rgba(245, 247, 243),   // groupBg
         rgba(238, 242, 236),   // groupBgHover
-        rgba(239, 246, 242),   // groupBodyTop (soft mint-white gradient start)
-        rgba(249, 251, 248),   // groupBodyBottom (warm off-white gradient end)
         rgba(24, 43, 36, 19),  // line
         rgba(24, 43, 36, 33),  // lineStrong
         rgba(26, 41, 36),      // text

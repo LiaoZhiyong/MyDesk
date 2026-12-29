@@ -112,10 +112,12 @@ struct MainWindow::ScanContext {
     std::atomic_bool cancelled{false};
 };
 
-MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *parent, bool rememberWindowPlacement)
+MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *parent,
+                       bool rememberWindowPlacement, bool asyncInitialScan)
     : QWidget(parent)
     , m_enableTray(enableTray)
     , m_rememberWindowPlacement(rememberWindowPlacement)
+    , m_asyncInitialScan(asyncInitialScan)
     , m_scanContext(std::make_shared<ScanContext>())
 {
     setWindowTitle(QStringLiteral("MyDesk · 桌面抽屉"));
@@ -145,7 +147,9 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
             loadError + QLatin1Char('\n') +
                 (backedUp ? QStringLiteral("原配置备份：%1").arg(backupPath) : backupError));
     }
-    Backend::scanAllGroups(m_state);
+    // Screenshot mode keeps a synchronous first scan for deterministic captures;
+    // normal startup defers scanning to background workers so the window appears first.
+    if (!m_asyncInitialScan) Backend::scanAllGroups(m_state);
 
     QScreen *screen = QGuiApplication::primaryScreen();
     const QRect avail = screen ? screen->availableGeometry() : QRect(0, 0, 1440, 900);
@@ -167,10 +171,21 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
     applyAppearance();
     applyAlwaysOnTop(m_state.pinned);
 
-    refreshAll();
-    setupTray();
     setupWatchers();
     m_placementReady = true;
+
+    if (m_asyncInitialScan) {
+        QStringList initialIds;
+        for (const Group &group : m_state.groups) {
+            if (!group.path.trimmed().isEmpty()) initialIds.append(group.id);
+        }
+        for (const QString &id : initialIds) m_initialScanIds.insert(id);
+        for (const QString &id : initialIds) startGroupScan(id, true);
+    }
+
+    refreshAll();
+    // Show the window first; create the tray icon on the next event-loop turn.
+    if (m_enableTray) QTimer::singleShot(0, this, [this]() { if (!m_tray) setupTray(); });
 }
 
 MainWindow::~MainWindow()
@@ -663,7 +678,8 @@ void MainWindow::applyGroupScan(const QString &groupId, const Group &scanned, qi
         updated = true;
         break;
     }
-    if (!updated) { m_rescanRequested.remove(groupId); return; }
+    if (!updated) { m_rescanRequested.remove(groupId); m_initialScanIds.remove(groupId); return; }
+    m_initialScanIds.remove(groupId);
     refreshAll();
     setupWatchers();
     if (m_rescanRequested.remove(groupId) && m_listView)
@@ -702,22 +718,19 @@ void MainWindow::applyAlwaysOnTop(bool pinned)
     // A top-docked window stays above normal windows so the hover trigger strip remains
     // visible and the revealed drawer is not hidden behind other windows.
     const bool topmost = pinned || m_dockState == DockState::Top;
+    // Keep Qt's WindowStaysOnTopHint in sync via QWindow::setFlag (does not hide a widget).
+    // When this flag matches, Qt's requestActivateWindow foreground-lock workaround skips
+    // its TOPMOST -> NOTOPMOST toggle and no longer strips our native topmost state.
+    if (QWindow *wh = windowHandle()) {
+        if (wh->flags().testFlag(Qt::WindowStaysOnTopHint) != topmost) {
+            wh->setFlag(Qt::WindowStaysOnTopHint, topmost);
+            // QWindow flag application rewrites native style bits; restore our custom frame.
+            prepareNativeWindow();
+        }
+    }
     SetWindowPos(reinterpret_cast<HWND>(winId()),
                  topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-}
-
-void MainWindow::scheduleTopmostReassert()
-{
-    // Qt's requestActivateWindow() can issue TOPMOST then NOTOPMOST to work around the
-    // foreground lock when the Qt window flag isn't set. Re-assert after activation ends.
-    const bool wantTop = m_state.pinned || m_dockState == DockState::Top;
-    if (!wantTop || m_quitting || m_topmostReassertPending) return;
-    m_topmostReassertPending = true;
-    QTimer::singleShot(0, this, [this]() {
-        m_topmostReassertPending = false;
-        if (!m_quitting) applyAlwaysOnTop(m_state.pinned);
-    });
+                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
 void MainWindow::onGroupsReordered(const QStringList &orderedGroupIds)
@@ -798,13 +811,6 @@ void MainWindow::changeEvent(QEvent *event)
         if (isMinimized()) resetDockState();
         applyAlwaysOnTop(m_state.pinned);
     }
-}
-
-bool MainWindow::event(QEvent *event)
-{
-    const bool result = QWidget::event(event);
-    if (event->type() == QEvent::WindowActivate) scheduleTopmostReassert();
-    return result;
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -1027,6 +1033,7 @@ void MainWindow::onGroupDeleteConfirmed()
     // Remaining groups already hold their latest items; do not rescan everything on GUI thread.
     m_scanGeneration.remove(groupId);
     m_rescanRequested.remove(groupId);
+    m_initialScanIds.remove(groupId);
     saveState();
     refreshAll();
     setupWatchers();
@@ -1132,13 +1139,6 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *r
 {
     if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
         MSG *msg = static_cast<MSG *>(message);
-        if (msg->message == WM_ACTIVATE && LOWORD(msg->wParam) != WA_INACTIVE) {
-            scheduleTopmostReassert();
-        } else if (msg->message == WM_WINDOWPOSCHANGED) {
-            const bool wantTop = m_state.pinned || m_dockState == DockState::Top;
-            if (wantTop && !(GetWindowLongPtr(reinterpret_cast<HWND>(winId()), GWL_EXSTYLE) & WS_EX_TOPMOST))
-                scheduleTopmostReassert();
-        }
         // Another launch sent us the single-instance activation request. Handle it inside
         // the running process so dock state is restored and foreground activation is allowed.
         if (msg->message != 0

@@ -40,6 +40,7 @@ protected:
 
 private:
     void applyTheme();
+    void ensureFontCandidates();
     void focusNextChildInOverlay(bool forward);
     void refreshFontsInternal();
     void emitCurrentSettings();
@@ -60,4 +61,5 @@ private:
 
     bool m_open = false;
     bool m_loading = false;
+    bool m_fontCandidatesLoaded = false;
 };
