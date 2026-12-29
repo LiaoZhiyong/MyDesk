@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QFontMetrics>
 #include <QKeyEvent>
+#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -255,6 +256,107 @@ QPixmap normalizedIcon(const QImage &icon, int size)
 
     const QPixmap result = QPixmap::fromImage(canvas);
     if (cache.size() > 240) cache.clear();
+    cache.insert(key, result);
+    return result;
+}
+
+constexpr int kIconShadowPad = 10;
+
+// Three separable box-blur passes approximate a soft Gaussian alpha blur. Computed once
+// per cached icon at <=64px, so painting just blits a single QPixmap.
+void blurIconAlphaMask(QVector<int> &buf, int w, int h, int radius)
+{
+    QVector<int> tmp(w * h, 0);
+    const int div = radius * 2 + 1;
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int y = 0; y < h; ++y) {
+            int sum = 0;
+            for (int dx = -radius; dx <= radius; ++dx)
+                if (dx >= 0 && dx < w) sum += buf[y * w + dx];
+            for (int x = 0; x < w; ++x) {
+                tmp[y * w + x] = sum / div;
+                const int removeX = x - radius;
+                if (removeX >= 0) sum -= buf[y * w + removeX];
+                const int addX = x + radius + 1;
+                if (addX < w) sum += buf[y * w + addX];
+            }
+        }
+        for (int x = 0; x < w; ++x) {
+            int sum = 0;
+            for (int dy = -radius; dy <= radius; ++dy)
+                if (dy >= 0 && dy < h) sum += tmp[dy * w + x];
+            for (int y = 0; y < h; ++y) {
+                buf[y * w + x] = sum / div;
+                const int removeY = y - radius;
+                if (removeY >= 0) sum -= tmp[removeY * w + x];
+                const int addY = y + radius + 1;
+                if (addY < h) sum += tmp[addY * w + x];
+            }
+        }
+    }
+}
+
+// Returns a pixmap whose visible icon occupies (pad, pad, size, size) inside a larger
+// transparent canvas carrying a soft silhouette drop shadow underneath it.
+QPixmap shadowedIcon(const QImage &icon, int size, bool roundedTile, qreal cornerRadius)
+{
+    if (icon.isNull() || size <= 0) return QPixmap();
+    static QHash<QString, QPixmap> cache;
+    const QString key = QString::number(icon.cacheKey()) + QLatin1Char('|') + QString::number(size) +
+                        QLatin1Char('|') + QString::number(roundedTile ? cornerRadius : 0.0) +
+                        QStringLiteral("|shadow-v1");
+    auto it = cache.constFind(key);
+    if (it != cache.constEnd()) return it.value();
+
+    QImage art(size, size, QImage::Format_ARGB32_Premultiplied);
+    art.fill(Qt::transparent);
+    {
+        QPainter ap(&art);
+        ap.setRenderHint(QPainter::Antialiasing, true);
+        if (roundedTile) {
+            QPainterPath clip;
+            clip.addRoundedRect(QRectF(0.0, 0.0, size, size), cornerRadius, cornerRadius);
+            ap.setClipPath(clip);
+        }
+        ap.drawImage(0, 0, normalizedIcon(icon, size).toImage());
+        ap.end();
+    }
+
+    const int w = size + 2 * kIconShadowPad;
+    const int h = size + 2 * kIconShadowPad;
+    QVector<int> mask(w * h, 0);
+    for (int y = 0; y < size; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(art.constScanLine(y));
+        int *row = &mask[(y + kIconShadowPad) * w + kIconShadowPad];
+        for (int x = 0; x < size; ++x) row[x] = qAlpha(line[x]);
+    }
+    blurIconAlphaMask(mask, w, h, 2);
+
+    QImage shadow(w, h, QImage::Format_ARGB32_Premultiplied);
+    shadow.fill(Qt::transparent);
+    constexpr int kMaxShadowAlpha = 62;
+    constexpr int kOffsetY = 2;
+    for (int y = 0; y < h; ++y) {
+        const int srcY = y - kOffsetY;
+        if (srcY < 0 || srcY >= h) continue;
+        QRgb *out = reinterpret_cast<QRgb *>(shadow.scanLine(y));
+        const int *src = &mask[srcY * w];
+        for (int x = 0; x < w; ++x) {
+            const int a = src[x] * kMaxShadowAlpha / 255;
+            if (a > 0) out[x] = qPremultiply(qRgba(18, 36, 28, a));
+        }
+    }
+
+    QImage composed(w, h, QImage::Format_ARGB32_Premultiplied);
+    composed.fill(Qt::transparent);
+    QPainter cp(&composed);
+    cp.setRenderHint(QPainter::Antialiasing, true);
+    cp.drawImage(0, 0, shadow);
+    cp.drawImage(kIconShadowPad, kIconShadowPad, art);
+    cp.end();
+
+    const QPixmap result = QPixmap::fromImage(composed);
+    if (cache.size() > 180) cache.clear();
     cache.insert(key, result);
     return result;
 }
@@ -865,15 +967,10 @@ void AppListView::Private::paintAppTile(QPainter &p, const QRectF &tile, const A
 
     p.save();
     if (!app.icon.isNull()) {
-        const QPixmap pm = normalizedIcon(app.icon, contentSize);
-        if (app.iconOpaque) {
-            // Square artwork keeps rounded corners within the unified content box.
-            QPainterPath clip;
-            clip.addRoundedRect(contentRect, grid ? 12.0 : 9.0, grid ? 12.0 : 9.0);
-            p.setClipPath(clip);
-        }
+        Q_UNUSED(contentRect);
+        const QPixmap pm = shadowedIcon(app.icon, contentSize, app.iconOpaque, grid ? 12.0 : 9.0);
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-        p.drawPixmap(tileX, tileY, pm);
+        p.drawPixmap(tileX - kIconShadowPad, tileY - kIconShadowPad, pm);
     } else {
         // No extractable icon: show a coloured initial instead of an empty rounded box.
         const QFont f = Theme::font(grid ? 18 : 13, QFont::Bold);
@@ -894,9 +991,10 @@ void AppListView::Private::paintFolderTile(QPainter &p, const QRectF &tile, bool
     const int tileY = qRound(tile.y()) + (tileSize - contentSize) / 2;
     p.save();
     if (!dir.icon.isNull()) {
-        // System shell folder icon, normalized exactly like app icons.
+        // System shell folder icon gets the same subtle silhouette drop shadow.
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-        p.drawPixmap(tileX, tileY, normalizedIcon(dir.icon, contentSize));
+        const QPixmap pm = shadowedIcon(dir.icon, contentSize, false, 0.0);
+        p.drawPixmap(tileX - kIconShadowPad, tileY - kIconShadowPad, pm);
     } else {
         drawIcon(p, IconId::FolderSolid,
                  QRectF(tileX, tileY, contentSize, contentSize),
@@ -1186,6 +1284,21 @@ void AppListView::Private::paint(QPainter &p)
         const qreal sTop = s.top - scroll;
         const qreal sBot = s.bottom - scroll;
         if (sBot <= 32.0 || sTop >= q->height()) continue;
+
+        const qreal bodyTop = s.bodyTop - scroll;
+        const qreal bodyBottom = s.bottom - scroll;
+        if (!s.collapsed && bodyBottom > bodyTop) {
+            // Per-group vertical gradient anchored to the body (moves with scrolling),
+            // rather than pure white across the whole canvas. Sticky headers paint over it.
+            QLinearGradient bodyGradient(QPointF(0.0, bodyTop), QPointF(0.0, bodyBottom));
+            bodyGradient.setColorAt(0.0, c.groupBodyTop);
+            bodyGradient.setColorAt(1.0, c.groupBodyBottom);
+            p.save();
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.fillRect(QRectF(0.0, bodyTop, contentWidth, bodyBottom - bodyTop), bodyGradient);
+            p.fillRect(QRectF(0.0, bodyBottom - 1.0, contentWidth, 1.0), c.line);
+            p.restore();
+        }
 
         if (s.isGroup && !s.collapsed && (s.emptyGroup || s.invalidGroup || s.scanning)) {
             paintEmptyGroup(p, c, s, i);

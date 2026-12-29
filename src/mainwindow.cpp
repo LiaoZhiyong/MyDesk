@@ -677,8 +677,10 @@ void MainWindow::hideEvent(QHideEvent *event)
 void MainWindow::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange && isMinimized())
-        resetDockState();
+    if (event->type() == QEvent::WindowStateChange) {
+        if (isMinimized()) resetDockState();
+        applyAlwaysOnTop(m_state.pinned);
+    }
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -983,6 +985,8 @@ void MainWindow::applyNativeTargetRect()
     resize(m_desiredWidth, m_desiredHeight);
     if (windowHandle()) windowHandle()->setPosition(m_targetPos);
     else move(m_targetPos);
+    // Qt geometry syncs during early show may touch native window state; re-assert z-order.
+    applyAlwaysOnTop(m_state.pinned);
 }
 
 void MainWindow::showEvent(QShowEvent *event)

@@ -9,6 +9,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QColor>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -18,6 +19,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
@@ -1133,6 +1135,85 @@ int main(int argc, char *argv[])
         list.grab();
         list.hide();
         Theme::setFontPreferences(QString(), 12);
+    }
+
+    // 5d3. Group body uses a soft vertical gradient rather than a flat white fill.
+    {
+        Theme::setFontPreferences(QString(), 12);
+        AppState state;
+        Group g;
+        g.id = QStringLiteral("g-grad");
+        g.name = QStringLiteral("Gradient");
+        g.path = QDir::tempPath();
+        g.exists = true;
+        g.expanded = true;
+        g.viewMode = ViewMode::List;
+        for (int i = 0; i < 4; ++i) {
+            AppEntry a;
+            a.id = QStringLiteral("grad-app%1").arg(i);
+            a.name = a.id;
+            a.filePath = QDir::tempPath() + QStringLiteral("/grad%1.exe").arg(i);
+            g.apps.append(a);
+        }
+        state.groups.append(g);
+        AppListView view(&state);
+        view.resize(380, 400);
+        view.show();
+        QTest::qWait(40);
+        view.grab();
+        const QPixmap pm = view.grab();
+        const QImage img = pm.toImage();
+        const qreal dpr = pm.devicePixelRatio();
+        auto pixelAt = [&](qreal x, qreal y) {
+            return QColor(img.pixel(qRound(x * dpr), qRound(y * dpr)));
+        };
+        // x=2 is outside the 5px-inset row highlight and right scrollbar, inside the body.
+        const QColor topColor = pixelAt(2.0, 38.0);
+        // Body bottom = header 32 + top pad 3 + 4*42 + bottom pad 4 = 207.
+        const QColor bottomColor = pixelAt(2.0, 200.0);
+        check(topColor != bottomColor && topColor.red() + 3 <= bottomColor.red() &&
+                  bottomColor.red() < 255,
+              QStringLiteral("group-gradient: body transitions from tinted mint-white to warm off-white"));
+        check(pixelAt(2.0, 16.0) == Theme::colors().groupBg,
+              QStringLiteral("group-gradient: group header keeps its solid header background"));
+        view.hide();
+    }
+
+    // 5d4. Icons render with a cached silhouette drop shadow beneath them.
+    {
+        Theme::setFontPreferences(QString(), 12);
+        AppState state;
+        Group g;
+        g.id = QStringLiteral("g-shadow");
+        g.name = QStringLiteral("Shadow");
+        g.path = QDir::tempPath();
+        g.exists = true;
+        g.expanded = true;
+        g.viewMode = ViewMode::List;
+        AppEntry a;
+        a.id = QStringLiteral("shadow-app");
+        a.name = QStringLiteral("Shadow App");
+        a.filePath = QDir::tempPath() + QStringLiteral("/shadow.exe");
+        a.icon = QImage(32, 32, QImage::Format_ARGB32);
+        a.icon.fill(Qt::red);
+        a.iconOpaque = false;
+        g.apps.append(a);
+        state.groups.append(g);
+        AppListView view(&state);
+        view.resize(380, 200);
+        view.show();
+        QTest::qWait(30);
+        const QPixmap pm = view.grab();
+        const QImage img = pm.toImage();
+        const qreal dpr = pm.devicePixelRatio();
+        auto redAt = [&](qreal x, qreal y) {
+            return QColor(img.pixel(qRound(x * dpr), qRound(y * dpr))).red();
+        };
+        // Row top=35 -> icon outer top=38, inner 32px content top=40, bottom=72.
+        // Below the icon (x=20, y=74) should be darker than clean background (x=6, y=74).
+        check(redAt(20, 74) + 5 <= redAt(6, 74),
+              QStringLiteral("icon-shadow: pixels below icon are darker than clean surrounding background"));
+        view.hide();
     }
 
     // 5e. MainWindow overlay background lock, focus restoration, search sync and click pass-through.
