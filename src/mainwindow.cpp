@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QCursor>
 #include <QDir>
@@ -20,6 +21,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -153,6 +155,7 @@ void MainWindow::setupUi()
     connect(m_confirm, &ConfirmOverlay::confirmed, this, &MainWindow::onGroupDeleteConfirmed);
     connect(m_bottomBar->addGroupButton(), &QToolButton::clicked, this, &MainWindow::onAddGroupClicked);
     connect(m_settingsOverlay, &SettingsOverlay::settingsChanged, this, &MainWindow::onSettingsChanged);
+    connect(m_settingsOverlay, &SettingsOverlay::launchAtLoginRequested, this, &MainWindow::onLaunchAtLoginRequested);
 
     m_escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     m_escapeShortcut->setContext(Qt::WindowShortcut);
@@ -512,7 +515,8 @@ void MainWindow::onAddGroupClicked()
 void MainWindow::onSettingsClicked()
 {
     if (anyOverlayOpen()) return;
-    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize);
+    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize,
+                            Backend::isLaunchAtLoginEnabled());
 }
 
 void MainWindow::onSettingsChanged(const QString &fontFamily, int fontSize)
@@ -521,6 +525,19 @@ void MainWindow::onSettingsChanged(const QString &fontFamily, int fontSize)
     m_state.fontSize = qBound(10, fontSize, 20);
     applyAppearance();
     saveState();
+}
+
+void MainWindow::onLaunchAtLoginRequested(bool enabled)
+{
+    QString error;
+    if (Backend::setLaunchAtLoginEnabled(enabled, QString(), QStringLiteral("MyDesk"), &error)) {
+        m_settingsOverlay->launchAtLoginCheck()->setToolTip(QString());
+        return;
+    }
+
+    m_settingsOverlay->setLaunchAtLoginChecked(Backend::isLaunchAtLoginEnabled());
+    m_settingsOverlay->launchAtLoginCheck()->setToolTip(error);
+    QMessageBox::warning(this, QStringLiteral("开机启动设置失败"), error);
 }
 
 void MainWindow::onGroupSubmitted(const QString &name, const QString &path)

@@ -8,6 +8,7 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -597,6 +598,12 @@ int main(int argc, char *argv[])
             check(overlay->fontCombo()->currentData().toString().isEmpty()
                       && overlay->fontSizeSpin()->value() == 12,
                   QStringLiteral("settings: default values are default font and 12px"));
+            check(overlay->launchAtLoginCheck()
+                      && overlay->launchAtLoginCheck()->isChecked() == Backend::isLaunchAtLoginEnabled(),
+                  QStringLiteral("settings: launch-at-login checkbox reflects Windows Run key"));
+            check(overlay->fontCombo()->y() == overlay->fontSizeSpin()->y()
+                      && overlay->fontSizeSpin()->width() == 84,
+                  QStringLiteral("settings: font family and compact font size share one row"));
 
             if (overlay->fontCombo()->count() > 1) {
                 overlay->fontCombo()->setCurrentIndex(1);
@@ -646,6 +653,31 @@ int main(int argc, char *argv[])
             QTest::qWait(50);
         }
         Theme::setFontPreferences(QString(), 12);
+    }
+
+    // SettingsOverlay startup toggle signals and reset default (without touching Run key).
+    {
+        SettingsOverlay probe;
+        probe.resize(600, 600);
+        bool lastRequested = true;
+        int requestCount = 0;
+        QObject::connect(&probe, &SettingsOverlay::launchAtLoginRequested, [&](bool enabled) {
+            lastRequested = enabled;
+            ++requestCount;
+        });
+        probe.open(QString(), 12, true);
+        probe.launchAtLoginCheck()->setChecked(false);
+        check(requestCount == 1 && !lastRequested,
+              QStringLiteral("settings: unchecking launch-at-login emits request"));
+
+        probe.setLaunchAtLoginChecked(true);
+        check(probe.launchAtLoginCheck()->isChecked() && requestCount == 1,
+              QStringLiteral("settings: programmatic rollback does not emit request"));
+        auto *resetButton = probe.findChild<QPushButton *>(QStringLiteral("settingsReset"));
+        QTest::mouseClick(resetButton, Qt::LeftButton);
+        check(!probe.launchAtLoginCheck()->isChecked() && requestCount == 2 && !lastRequested,
+              QStringLiteral("settings: restore defaults also disables launch at login"));
+        probe.closeOverlay();
     }
 
     // -----------------------------------------------------------------------

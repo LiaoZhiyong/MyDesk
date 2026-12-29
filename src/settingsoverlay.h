@@ -3,6 +3,7 @@
 #include <QString>
 #include <QWidget>
 
+class QCheckBox;
 class QComboBox;
 class QFrame;
 class QLabel;
@@ -15,17 +16,20 @@ class SettingsOverlay : public QWidget {
 public:
     explicit SettingsOverlay(QWidget *parent = nullptr);
 
-    void open(const QString &fontFamily, int fontSize);
+    void open(const QString &fontFamily, int fontSize, bool launchAtLogin);
     void closeOverlay();
     bool isOpen() const { return m_open; }
     void relayout();
     void refreshFonts();
+    void setLaunchAtLoginChecked(bool checked);
 
     QComboBox *fontCombo() const { return m_fontCombo; }
     QSpinBox *fontSizeSpin() const { return m_fontSizeSpin; }
+    QCheckBox *launchAtLoginCheck() const { return m_launchAtLoginCheck; }
 
 signals:
     void settingsChanged(const QString &fontFamily, int fontSize);
+    void launchAtLoginRequested(bool enabled);
     void closed();
 
 protected:
@@ -42,11 +46,10 @@ private:
     QFrame *m_card = nullptr;
     QLabel *m_iconBadge = nullptr;
     QLabel *m_title = nullptr;
-    QLabel *m_subtitle = nullptr;
     QLabel *m_fontLabel = nullptr;
     QLabel *m_sizeLabel = nullptr;
-    QLabel *m_sizeHint = nullptr;
     QLabel *m_previewLabel = nullptr;
+    QCheckBox *m_launchAtLoginCheck = nullptr;
     QComboBox *m_fontCombo = nullptr;
     QSpinBox *m_fontSizeSpin = nullptr;
     QPushButton *m_resetBtn = nullptr;

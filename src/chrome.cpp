@@ -108,19 +108,22 @@ void TitleBar::paintEvent(QPaintEvent *event)
     const QPixmap brand = makeBrandPixmap(22);
     p.drawPixmap(13, 9, brand);
 
-    const QFont brandFont = Theme::font(13, QFont::Bold);
-    const QFontMetrics bfm(brandFont);
+    QFont brandFont;
+    brandFont.setFamilies({QStringLiteral("Georgia"),
+                           QStringLiteral("Garamond"),
+                           QStringLiteral("Segoe UI")});
+    brandFont.setPixelSize(19);
+    brandFont.setWeight(QFont::Normal);
+    brandFont.setItalic(true);
+    brandFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.3);
+    brandFont.setStyleStrategy(QFont::PreferAntialias);
     p.setFont(brandFont);
-    p.setPen(c.text);
-    const QString brandName = QStringLiteral("MyDesk");
-    p.drawText(QRectF(42.0, 0, 70.0, height()), Qt::AlignLeft | Qt::AlignVCenter, brandName);
-
-    const qreal tagX = 42.0 + bfm.horizontalAdvance(brandName) + 7.0;
-    p.setPen(QPen(c.lineStrong, 1.0));
-    p.drawLine(QPointF(tagX, height() / 2.0 - 7.0), QPointF(tagX, height() / 2.0 + 7.0));
-    p.setFont(Theme::font(12, QFont::Normal));
-    p.setPen(c.text3);
-    p.drawText(QRectF(tagX + 7.0, 0, 76.0, height()), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("桌面抽屉"));
+    QLinearGradient brandGradient(42.0, 8.0, 126.0, 34.0);
+    brandGradient.setColorAt(0.0, c.accentStrong);
+    brandGradient.setColorAt(1.0, c.accent);
+    p.setPen(QPen(QBrush(brandGradient), 1.0));
+    p.drawText(QRectF(41.0, 1.0, 130.0, height() - 1.0), Qt::AlignLeft | Qt::AlignVCenter,
+               QStringLiteral("MyDesk"));
 
     // Divider between settings and window controls
     p.setPen(QPen(c.lineStrong, 1.0));

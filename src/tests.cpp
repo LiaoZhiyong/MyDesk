@@ -9,9 +9,11 @@
 #include <QJsonObject>
 #include <QPainter>
 #include <QPixmap>
+#include <QSettings>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QUuid>
 
 #include <windows.h>
 
@@ -270,6 +272,28 @@ int main(int argc, char *argv[])
         check(Backend::loadConfig(reloaded, &error) == Backend::LoadResult::Loaded, QStringLiteral("config reloads after removeGroup"));
         check(reloaded.groups.size() == 1 && reloaded.groups.first().name == QStringLiteral("保留分组"),
               QStringLiteral("removed group stays deleted after reload"));
+    }
+
+    // --- 5c. Launch-at-login registry entry (isolated test value name) -----
+    {
+        const QString valueName = QStringLiteral("MyDeskTest_")
+                                  + QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString exePath = QDir(tempDir).filePath(QStringLiteral("Demo App/MyDesk.exe"));
+        QString error;
+        check(!Backend::isLaunchAtLoginEnabled(valueName), QStringLiteral("startup test value initially absent"));
+        check(Backend::setLaunchAtLoginEnabled(true, exePath, valueName, &error),
+              QStringLiteral("enable launch at login writes Run value"));
+        const QSettings runKey(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                               QSettings::NativeFormat);
+        const QString expectedCommand = QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(exePath));
+        check(runKey.value(valueName).toString() == expectedCommand,
+              QStringLiteral("Run value stores quoted executable path"));
+        check(Backend::isLaunchAtLoginEnabled(valueName), QStringLiteral("launch at login reads back enabled"));
+        check(Backend::setLaunchAtLoginEnabled(false, QString(), valueName, &error),
+              QStringLiteral("disable launch at login removes Run value"));
+        check(!Backend::isLaunchAtLoginEnabled(valueName), QStringLiteral("launch at login reads back disabled"));
+        check(!Backend::setLaunchAtLoginEnabled(true, exePath, QString(), &error) && !error.isEmpty(),
+              QStringLiteral("empty startup value name is rejected"));
     }
 
     // --- 6. Icon drawing smoke test ---------------------------------------

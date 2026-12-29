@@ -75,4 +75,10 @@ bool launchEntry(const AppEntry &entry, QString *error = nullptr);
 bool openFolder(const QString &path, QString *error = nullptr);
 bool openConfigDirectory(const AppState &state, QString *error = nullptr);
 
+bool isLaunchAtLoginEnabled(const QString &valueName = QStringLiteral("MyDesk"));
+bool setLaunchAtLoginEnabled(bool enabled,
+                             const QString &executablePath = QString(),
+                             const QString &valueName = QStringLiteral("MyDesk"),
+                             QString *error = nullptr);
+
 } // namespace Backend

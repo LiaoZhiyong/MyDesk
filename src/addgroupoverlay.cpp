@@ -49,18 +49,6 @@ QPixmap makeFolderGlyph(const Theme::Colors &c, int logicalSize, qreal dpr = 2.0
     return pm;
 }
 
-QPixmap makeInfoGlyph(const Theme::Colors &c, int logicalSize, qreal dpr = 2.0)
-{
-    const int px = static_cast<int>(logicalSize * dpr);
-    QPixmap pm(px, px);
-    pm.setDevicePixelRatio(dpr);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing, true);
-    drawIcon(p, IconId::Info, QRectF(0, 0, logicalSize, logicalSize), c.text3, 1.8, false);
-    return pm;
-}
-
 QString defaultGroupNameForDir(const QString &dir)
 {
     const QString clean = QDir::cleanPath(QDir(dir).absolutePath());
@@ -102,16 +90,11 @@ AddGroupOverlay::AddGroupOverlay(QWidget *parent)
 
     auto *titleBox = new QVBoxLayout;
     titleBox->setContentsMargins(0, 0, 0, 0);
-    titleBox->setSpacing(2);
+    titleBox->setSpacing(0);
     m_title = new QLabel(QStringLiteral("添加分组"), m_card);
     m_title->setObjectName(QStringLiteral("overlayTitle"));
     m_title->setFont(Theme::font(15, QFont::DemiBold));
-    m_subtitle = new QLabel(QStringLiteral("为分组指定一个映射目录，目录中的文件会自动显示。"), m_card);
-    m_subtitle->setObjectName(QStringLiteral("overlaySubtitle"));
-    m_subtitle->setFont(Theme::font(12, QFont::Normal));
-    m_subtitle->setWordWrap(true);
     titleBox->addWidget(m_title);
-    titleBox->addWidget(m_subtitle);
     header->addLayout(titleBox, 1);
 
     m_closeBtn = new QToolButton(m_card);
@@ -181,20 +164,6 @@ AddGroupOverlay::AddGroupOverlay(QWidget *parent)
     main->addWidget(m_dirField);
     main->addSpacing(10);
 
-    // Hint
-    auto *hintRow = new QHBoxLayout;
-    hintRow->setContentsMargins(2, 0, 2, 0);
-    hintRow->setSpacing(6);
-    m_hintIcon = new QLabel(m_card);
-    m_hintIcon->setFixedSize(13, 13);
-    hintRow->addWidget(m_hintIcon, 0, Qt::AlignTop);
-    m_hintText = new QLabel(QStringLiteral("子目录显示为文件夹，双击由系统资源管理器打开。"), m_card);
-    m_hintText->setObjectName(QStringLiteral("overlayHint"));
-    m_hintText->setFont(Theme::font(12, QFont::Normal));
-    m_hintText->setWordWrap(true);
-    hintRow->addWidget(m_hintText, 1);
-    main->addLayout(hintRow);
-
     // Error
     m_errorWrap = new QWidget(m_card);
     auto *errorLayout = new QVBoxLayout(m_errorWrap);
@@ -258,7 +227,6 @@ void AddGroupOverlay::updateIcons()
     const Theme::Colors &c = Theme::colors();
     m_iconBadge->setPixmap(makeBadgePixmap(c));
     m_dirIcon->setPixmap(makeFolderGlyph(c, 15));
-    m_hintIcon->setPixmap(makeInfoGlyph(c, 13));
     m_closeBtn->setIcon(makeIcon(IconId::Close, c.text2, 14, false, 2.0));
 }
 
@@ -280,9 +248,7 @@ QFrame#overlayCard {
     border-radius: 0px;
 }
 QLabel#overlayTitle { color: %TEXT%; background: transparent; }
-QLabel#overlaySubtitle { color: %TEXT2%; background: transparent; }
 QLabel#overlayLabel { color: %TEXT2%; background: transparent; }
-QLabel#overlayHint { color: %TEXT3%; background: transparent; }
 QLabel#formError { color: %DANGER%; background-color: %DANGERSOFT%; border-radius: 0px; padding: 7px 9px; }
 QLineEdit#overlayName {
     background-color: %WINBG%;
@@ -494,13 +460,11 @@ void AddGroupOverlay::closeOverlay()
 void AddGroupOverlay::refreshFonts()
 {
     m_title->setFont(Theme::font(15, QFont::DemiBold));
-    m_subtitle->setFont(Theme::font(12, QFont::Normal));
     m_nameLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_nameEdit->setFont(Theme::font(13, QFont::Normal));
     m_dirLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_dirEdit->setFont(Theme::font(13, QFont::Normal));
     m_pickBtn->setFont(Theme::font(12, QFont::DemiBold));
-    m_hintText->setFont(Theme::font(12, QFont::Normal));
     m_error->setFont(Theme::font(12, QFont::Normal));
     m_cancelBtn->setFont(Theme::font(13, QFont::DemiBold));
     m_submitBtn->setFont(Theme::font(13, QFont::DemiBold));

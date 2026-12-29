@@ -44,12 +44,9 @@ private:
     QFrame *m_card = nullptr;
     QLabel *m_iconBadge = nullptr;
     QLabel *m_title = nullptr;
-    QLabel *m_subtitle = nullptr;
     QLabel *m_nameLabel = nullptr;
     QLabel *m_dirLabel = nullptr;
     QLabel *m_dirIcon = nullptr;
-    QLabel *m_hintIcon = nullptr;
-    QLabel *m_hintText = nullptr;
     QWidget *m_errorWrap = nullptr;
     QLabel *m_error = nullptr;
     QLineEdit *m_nameEdit = nullptr;

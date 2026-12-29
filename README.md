@@ -97,6 +97,8 @@ $env:PATH = "D:\Qt\5.15.2\msvc2019_64\bin;$env:PATH"
 
 首次正式运行读取 `%APPDATA%\MyDesk\config.json`。当前机器已放入一份指向 `sample-data` 的演示配置，因此直接运行即可看到“工作常用 / 创意设计 / 开发工具 / 沟通协作 / 影音娱乐”五个分组。要回到首次运行空状态，删除该配置文件（或通过“设置 → 打开配置目录”找到它）。
 
+设置窗口中的“开机启动”会直接读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `MyDesk` 值，指向当前正在运行的 `MyDesk.exe`（勾选启用、取消勾选关闭）。若要启用开机启动，建议从最终固定使用的目录（如 `dist\MyDesk.exe`）运行程序后再勾选。
+
 ## 部署（dist）
 
 `dist/` 已按最小集合部署，不包含 SoftKeyboard、图片格式插件、SVG 模块等无关文件：

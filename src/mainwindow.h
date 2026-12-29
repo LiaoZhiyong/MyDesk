@@ -75,6 +75,7 @@ private:
     void onAddGroupClicked();
     void onSettingsClicked();
     void onSettingsChanged(const QString &fontFamily, int fontSize);
+    void onLaunchAtLoginRequested(bool enabled);
     void onGroupSubmitted(const QString &name, const QString &path);
     void onGroupToggleRequested(const QString &groupId);
     void onGroupOpenRequested(const QString &groupId);

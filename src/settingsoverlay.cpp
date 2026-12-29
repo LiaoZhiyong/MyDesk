@@ -4,6 +4,7 @@
 #include "theme.h"
 
 #include <QAbstractItemView>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QFrame>
@@ -18,6 +19,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QToolButton>
@@ -388,14 +390,10 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
 
     auto *titleBox = new QVBoxLayout;
     titleBox->setContentsMargins(0, 0, 0, 0);
-    titleBox->setSpacing(2);
+    titleBox->setSpacing(0);
     m_title = new QLabel(QStringLiteral("设置"), m_card);
     m_title->setObjectName(QStringLiteral("settingsTitle"));
-    m_subtitle = new QLabel(QStringLiteral("自定义界面字体与字号，修改即时生效。"), m_card);
-    m_subtitle->setObjectName(QStringLiteral("settingsSubtitle"));
-    m_subtitle->setWordWrap(true);
     titleBox->addWidget(m_title);
-    titleBox->addWidget(m_subtitle);
     header->addLayout(titleBox, 1);
 
     m_closeBtn = new QToolButton(m_card);
@@ -410,16 +408,19 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     main->addLayout(header);
     main->addSpacing(14);
 
-    // Font family
+    // Font family and size share one compact row.
+    auto *fontRow = new QHBoxLayout;
+    fontRow->setContentsMargins(0, 0, 0, 0);
+    fontRow->setSpacing(8);
+
     m_fontLabel = new QLabel(QStringLiteral("字体"), m_card);
     m_fontLabel->setObjectName(QStringLiteral("settingsLabel"));
-    main->addWidget(m_fontLabel);
-    main->addSpacing(5);
+    fontRow->addWidget(m_fontLabel);
 
     m_fontCombo = new FlatComboBox(m_card);
     m_fontCombo->setObjectName(QStringLiteral("settingsFontCombo"));
     m_fontCombo->setFixedHeight(34);
-    m_fontCombo->addItem(QStringLiteral("默认字体（Segoe UI / 微软雅黑）"), QString());
+    m_fontCombo->addItem(QStringLiteral("默认字体"), QString());
     const QStringList candidates = {
         QStringLiteral("Microsoft YaHei UI"),
         QStringLiteral("微软雅黑"),
@@ -456,31 +457,22 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
         }
         if (!duplicate) m_fontCombo->addItem(family, family);
     }
-    main->addWidget(m_fontCombo);
-    main->addSpacing(12);
+    fontRow->addWidget(m_fontCombo, 1);
 
-    // Font size
     m_sizeLabel = new QLabel(QStringLiteral("字号"), m_card);
     m_sizeLabel->setObjectName(QStringLiteral("settingsLabel"));
-    main->addWidget(m_sizeLabel);
-    main->addSpacing(5);
+    fontRow->addWidget(m_sizeLabel);
 
-    auto *sizeRow = new QHBoxLayout;
-    sizeRow->setContentsMargins(0, 0, 0, 0);
-    sizeRow->setSpacing(10);
     m_fontSizeSpin = new FlatSpinBox(m_card);
     m_fontSizeSpin->setObjectName(QStringLiteral("settingsFontSizeSpin"));
     m_fontSizeSpin->setRange(10, 20);
     m_fontSizeSpin->setSingleStep(1);
     m_fontSizeSpin->setSuffix(QStringLiteral(" px"));
-    m_fontSizeSpin->setFixedSize(104, 34);
+    m_fontSizeSpin->setFixedSize(84, 34);
+    m_fontSizeSpin->setToolTip(QStringLiteral("12 px 为默认基准字号"));
     m_fontSizeSpin->setKeyboardTracking(false);
-    sizeRow->addWidget(m_fontSizeSpin);
-
-    m_sizeHint = new QLabel(QStringLiteral("12 px 为默认基准字号"), m_card);
-    m_sizeHint->setObjectName(QStringLiteral("settingsHint"));
-    sizeRow->addWidget(m_sizeHint, 1);
-    main->addLayout(sizeRow);
+    fontRow->addWidget(m_fontSizeSpin);
+    main->addLayout(fontRow);
     main->addSpacing(14);
 
     m_previewLabel = new QLabel(m_card);
@@ -489,6 +481,13 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     m_previewLabel->setFixedHeight(38);
     m_previewLabel->setText(QStringLiteral("预览：桌面抽屉 MyDesk 123"));
     main->addWidget(m_previewLabel);
+    main->addSpacing(14);
+
+    m_launchAtLoginCheck = new QCheckBox(QStringLiteral("开机启动"), m_card);
+    m_launchAtLoginCheck->setObjectName(QStringLiteral("settingsLaunchAtLogin"));
+    m_launchAtLoginCheck->setCursor(Qt::PointingHandCursor);
+    m_launchAtLoginCheck->setToolTip(QStringLiteral("登录 Windows 后自动运行 MyDesk"));
+    main->addWidget(m_launchAtLoginCheck);
     main->addSpacing(16);
 
     // Actions
@@ -519,6 +518,9 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
             this, [this](int) { emitCurrentSettings(); });
     connect(m_fontSizeSpin, QOverload<int>::of(&QSpinBox::valueChanged),
             this, [this](int) { emitCurrentSettings(); });
+    connect(m_launchAtLoginCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (!m_loading) emit launchAtLoginRequested(checked);
+    });
 
     applyTheme();
     refreshFontsInternal();
@@ -533,9 +535,9 @@ void SettingsOverlay::applyTheme()
     const QString qss = QStringLiteral(R"(
 QFrame#settingsCard { background-color: %CARD%; border: 1px solid %LINE%; border-radius: 0px; }
 QLabel#settingsTitle { color: %TEXT%; background: transparent; }
-QLabel#settingsSubtitle { color: %TEXT2%; background: transparent; }
 QLabel#settingsLabel { color: %TEXT2%; background: transparent; }
 QLabel#settingsHint { color: %TEXT3%; background: transparent; }
+QCheckBox#settingsLaunchAtLogin { color: %TEXT%; background: transparent; spacing: 8px; }
 QLabel#settingsPreview {
     background-color: %INPUTBG%;
     border: 1px solid %LINE%;
@@ -576,10 +578,9 @@ QToolButton#settingsClose:hover { background-color: %ROWHOVER%; }
 void SettingsOverlay::refreshFontsInternal()
 {
     m_title->setFont(Theme::font(15, QFont::DemiBold));
-    m_subtitle->setFont(Theme::font(12, QFont::Normal));
     m_fontLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_sizeLabel->setFont(Theme::font(12, QFont::DemiBold));
-    m_sizeHint->setFont(Theme::font(11, QFont::Normal));
+    m_launchAtLoginCheck->setFont(Theme::font(13, QFont::DemiBold));
     m_fontCombo->setFont(Theme::font(13, QFont::Normal));
     m_fontSizeSpin->setFont(Theme::font(13, QFont::Normal));
     m_resetBtn->setFont(Theme::font(13, QFont::DemiBold));
@@ -598,7 +599,7 @@ void SettingsOverlay::refreshFonts()
     relayout();
 }
 
-void SettingsOverlay::open(const QString &fontFamily, int fontSize)
+void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchAtLogin)
 {
     m_loading = true;
     int idx = m_fontCombo->findData(fontFamily);
@@ -608,6 +609,7 @@ void SettingsOverlay::open(const QString &fontFamily, int fontSize)
     }
     m_fontCombo->setCurrentIndex(qMax(0, idx));
     m_fontSizeSpin->setValue(qBound(10, fontSize, 20));
+    m_launchAtLoginCheck->setChecked(launchAtLogin);
     refreshFontsInternal();
     m_loading = false;
 
@@ -616,6 +618,12 @@ void SettingsOverlay::open(const QString &fontFamily, int fontSize)
     show();
     relayout();
     m_fontCombo->setFocus(Qt::OtherFocusReason);
+}
+
+void SettingsOverlay::setLaunchAtLoginChecked(bool checked)
+{
+    QSignalBlocker blocker(m_launchAtLoginCheck);
+    m_launchAtLoginCheck->setChecked(checked);
 }
 
 void SettingsOverlay::closeOverlay()
@@ -652,8 +660,11 @@ void SettingsOverlay::resetToDefaults()
     m_loading = true;
     m_fontCombo->setCurrentIndex(0);
     m_fontSizeSpin->setValue(12);
+    const bool disableLaunchAtLogin = m_launchAtLoginCheck->isChecked();
+    m_launchAtLoginCheck->setChecked(false);
     m_loading = false;
     emitCurrentSettings();
+    if (disableLaunchAtLogin) emit launchAtLoginRequested(false);
 }
 
 void SettingsOverlay::keyPressEvent(QKeyEvent *event)

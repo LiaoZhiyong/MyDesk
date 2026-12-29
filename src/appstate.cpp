@@ -1,5 +1,6 @@
 #include "appstate.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -12,6 +13,7 @@
 #include <QMutexLocker>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSettings>
 #include <QSet>
 #include <QUuid>
 
@@ -744,6 +746,45 @@ bool openConfigDirectory(const AppState &state, QString *error)
         return false;
     }
     return openFolder(dir, error);
+}
+
+bool isLaunchAtLoginEnabled(const QString &valueName)
+{
+    if (valueName.trimmed().isEmpty()) return false;
+    const QSettings settings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                             QSettings::NativeFormat);
+    return settings.contains(valueName);
+}
+
+bool setLaunchAtLoginEnabled(bool enabled, const QString &executablePath,
+                             const QString &valueName, QString *error)
+{
+    if (valueName.trimmed().isEmpty()) {
+        if (error) *error = QStringLiteral("开机启动项名称无效。");
+        return false;
+    }
+
+    QSettings settings(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+                       QSettings::NativeFormat);
+    if (enabled) {
+        QString path = executablePath.trimmed();
+        if (path.isEmpty()) path = QCoreApplication::applicationFilePath();
+        path = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+        if (path.isEmpty()) {
+            if (error) *error = QStringLiteral("无法确定程序路径。");
+            return false;
+        }
+        settings.setValue(valueName, QStringLiteral("\"%1\"").arg(path));
+    } else {
+        settings.remove(valueName);
+    }
+    settings.sync();
+
+    if (settings.status() != QSettings::NoError || isLaunchAtLoginEnabled(valueName) != enabled) {
+        if (error) *error = QStringLiteral("无法更新 Windows 启动项，请检查系统权限或安全软件设置。");
+        return false;
+    }
+    return true;
 }
 
 } // namespace Backend
