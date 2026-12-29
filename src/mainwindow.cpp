@@ -26,6 +26,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMoveEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -111,9 +112,10 @@ struct MainWindow::ScanContext {
     std::atomic_bool cancelled{false};
 };
 
-MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *parent)
+MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *parent, bool rememberWindowPlacement)
     : QWidget(parent)
     , m_enableTray(enableTray)
+    , m_rememberWindowPlacement(rememberWindowPlacement)
     , m_scanContext(std::make_shared<ScanContext>())
 {
     setWindowTitle(QStringLiteral("MyDesk · 桌面抽屉"));
@@ -152,6 +154,15 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
     m_targetPos = QPoint(avail.x() + (avail.width() - m_desiredWidth) / 2,
                          avail.y() + (avail.height() - m_desiredHeight) / 2);
     resize(m_desiredWidth, m_desiredHeight);
+    restoreWindowPlacement();
+
+    m_windowStateSaveTimer = new QTimer(this);
+    m_windowStateSaveTimer->setSingleShot(true);
+    m_windowStateSaveTimer->setInterval(600);
+    connect(m_windowStateSaveTimer, &QTimer::timeout, this, [this]() {
+        if (m_rememberWindowPlacement && m_placementReady && !m_quitting && isVisible())
+            flushWindowState();
+    });
 
     applyAppearance();
     applyAlwaysOnTop(m_state.pinned);
@@ -159,6 +170,7 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
     refreshAll();
     setupTray();
     setupWatchers();
+    m_placementReady = true;
 }
 
 MainWindow::~MainWindow()
@@ -273,6 +285,7 @@ void MainWindow::setupTray()
         }
     });
     connect(quitAction, &QAction::triggered, this, [this]() {
+        flushWindowState();
         m_quitting = true;
         if (m_scanContext) m_scanContext->cancelled.store(true);
         if (m_tray) m_tray->hide();
@@ -415,6 +428,94 @@ void MainWindow::applyAppearance()
     m_confirm->refreshFonts();
     m_settingsOverlay->refreshFonts();
     m_listView->configure(m_query);
+}
+
+void MainWindow::restoreWindowPlacement()
+{
+    if (!m_rememberWindowPlacement || !m_state.placement.valid) return;
+    const WindowPlacement &p = m_state.placement;
+
+    QScreen *target = QGuiApplication::screenAt(QPoint(p.x, p.y));
+    if (!target && !p.screenName.isEmpty()) {
+        for (QScreen *candidate : QGuiApplication::screens()) {
+            if (candidate->name() == p.screenName) { target = candidate; break; }
+        }
+    }
+    if (!target) target = QGuiApplication::primaryScreen();
+
+    const QRect avail = target ? target->availableGeometry() : QRect(0, 0, 1440, 900);
+    const QRect full = target ? target->geometry() : avail;
+    const int maxW = qMax(kMinWindowWidth, full.width());
+    const int maxH = qMax(kMinWindowHeight, qMax(avail.height(), full.height()));
+    m_desiredWidth = qBound(kMinWindowWidth, p.width, maxW);
+    m_desiredHeight = qBound(kMinWindowHeight, p.height, maxH);
+    resize(m_desiredWidth, m_desiredHeight);
+
+    if (p.dockedTop) {
+        m_dockState = DockState::Top;
+        m_dockAvail = avail;
+        m_dockX = qBound(avail.left(), p.x, qMax(avail.left(), avail.right() + 1 - m_desiredWidth));
+        m_dockCollapsed = p.dockedCollapsed;
+        m_dockArmed = false;
+        m_dockAnimating = false;
+        if (m_titleBar) m_titleBar->setDockCollapsed(m_dockCollapsed);
+        const int y = m_dockCollapsed ? dockHiddenY() : avail.top();
+        m_targetPos = QPoint(m_dockX, y);
+        return;
+    }
+
+    m_dockState = DockState::None;
+    m_dockCollapsed = false;
+    if (m_titleBar) m_titleBar->setDockCollapsed(false);
+    m_targetPos = clampToWorkArea(QPoint(p.x, p.y), avail);
+}
+
+void MainWindow::captureWindowPlacement()
+{
+    WindowPlacement p;
+    p.valid = true;
+    p.width = qMax(kMinWindowWidth, width());
+    p.height = qMax(kMinWindowHeight, height());
+    p.dockedTop = (m_dockState == DockState::Top);
+    p.dockedCollapsed = p.dockedTop && m_dockCollapsed;
+
+    QPoint topLeft = currentWindowTopLeft();
+    if (p.dockedTop && m_dockAvail.isValid())
+        topLeft = QPoint(m_dockX, m_dockAvail.top());
+
+    if (isMaximized()) {
+        const QRect normal = normalGeometry();
+        if (normal.width() >= kMinWindowWidth && normal.height() >= kMinWindowHeight) {
+            p.width = normal.width();
+            p.height = normal.height();
+            topLeft = normal.topLeft();
+        }
+    }
+    p.x = topLeft.x();
+    p.y = topLeft.y();
+
+    QScreen *sc = nullptr;
+    if (p.dockedTop && m_dockAvail.isValid()) sc = QGuiApplication::screenAt(m_dockAvail.center());
+    if (!sc) sc = QGuiApplication::screenAt(topLeft);
+    if (!sc) sc = screen();
+    if (sc) p.screenName = sc->name();
+
+    m_state.placement = p;
+}
+
+void MainWindow::flushWindowState()
+{
+    if (!m_rememberWindowPlacement) return;
+    captureWindowPlacement();
+    saveState();
+}
+
+void MainWindow::scheduleWindowStateSave()
+{
+    if (m_rememberWindowPlacement && m_placementReady && !m_quitting && isVisible() &&
+        m_windowStateSaveTimer) {
+        m_windowStateSaveTimer->start();
+    }
 }
 
 void MainWindow::setConfigWarning(const QString &shortText, const QString &detail)
@@ -606,6 +707,19 @@ void MainWindow::applyAlwaysOnTop(bool pinned)
                  0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+void MainWindow::scheduleTopmostReassert()
+{
+    // Qt's requestActivateWindow() can issue TOPMOST then NOTOPMOST to work around the
+    // foreground lock when the Qt window flag isn't set. Re-assert after activation ends.
+    const bool wantTop = m_state.pinned || m_dockState == DockState::Top;
+    if (!wantTop || m_quitting || m_topmostReassertPending) return;
+    m_topmostReassertPending = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_topmostReassertPending = false;
+        if (!m_quitting) applyAlwaysOnTop(m_state.pinned);
+    });
+}
+
 void MainWindow::onGroupsReordered(const QStringList &orderedGroupIds)
 {
     if (orderedGroupIds.isEmpty()) return;
@@ -641,6 +755,7 @@ void MainWindow::onPinClicked()
 
 void MainWindow::hideToTray()
 {
+    flushWindowState();
     hide();
     if (m_tray && !m_trayHintShown) {
         m_trayHintShown = true;
@@ -655,6 +770,8 @@ void MainWindow::onCloseClicked()
     if (m_tray && m_tray->isVisible()) {
         hideToTray();
     } else {
+        if (m_windowStateSaveTimer) m_windowStateSaveTimer->stop();
+        flushWindowState();
         m_quitting = true;
         qApp->quit();
     }
@@ -683,6 +800,13 @@ void MainWindow::changeEvent(QEvent *event)
     }
 }
 
+bool MainWindow::event(QEvent *event)
+{
+    const bool result = QWidget::event(event);
+    if (event->type() == QEvent::WindowActivate) scheduleTopmostReassert();
+    return result;
+}
+
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (!m_quitting && m_tray && m_tray->isVisible()) {
@@ -692,6 +816,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
     }
     // quitOnLastWindowClosed is disabled whenever tray support is requested. If the
     // tray is unavailable, an accepted close (Alt+F4) must still terminate the app.
+    if (m_windowStateSaveTimer) m_windowStateSaveTimer->stop();
+    flushWindowState();
     m_quitting = true;
     if (m_scanContext) m_scanContext->cancelled.store(true);
     qApp->setQuitOnLastWindowClosed(true);
@@ -999,12 +1125,20 @@ void MainWindow::showEvent(QShowEvent *event)
         // Qt may recalculate the frame on the first show; re-assert the exact target rect once.
         QTimer::singleShot(0, this, [this]() { applyNativeTargetRect(); });
     }
+    if (m_dockState == DockState::Top && !m_dockAnimating) startDockTimer();
 }
 
 bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *result)
 {
     if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
         MSG *msg = static_cast<MSG *>(message);
+        if (msg->message == WM_ACTIVATE && LOWORD(msg->wParam) != WA_INACTIVE) {
+            scheduleTopmostReassert();
+        } else if (msg->message == WM_WINDOWPOSCHANGED) {
+            const bool wantTop = m_state.pinned || m_dockState == DockState::Top;
+            if (wantTop && !(GetWindowLongPtr(reinterpret_cast<HWND>(winId()), GWL_EXSTYLE) & WS_EX_TOPMOST))
+                scheduleTopmostReassert();
+        }
         // Another launch sent us the single-instance activation request. Handle it inside
         // the running process so dock state is restored and foreground activation is allowed.
         if (msg->message != 0
@@ -1084,11 +1218,19 @@ void MainWindow::setCardSize(int width, int height)
     }
 }
 
+void MainWindow::moveEvent(QMoveEvent *event)
+{
+    QWidget::moveEvent(event);
+    scheduleWindowStateSave();
+}
+
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     const int cw = width();
     const int ch = height();
+    m_desiredWidth = cw;
+    m_desiredHeight = ch;
     if (m_titleBar) m_titleBar->setGeometry(0, 0, cw, 40);
     // Match the list selection highlight's 5px inset on all four sides of the search box.
     if (m_searchBox) m_searchBox->setGeometry(5, 45, cw - 10, 34);
@@ -1114,6 +1256,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
         const int y = m_dockCollapsed ? dockHiddenY() : m_dockAvail.top();
         setWindowTopLeft(QPoint(m_dockX, y));
     }
+    scheduleWindowStateSave();
 }
 
 // ---------------------------------------------------------------------------

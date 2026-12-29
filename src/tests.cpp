@@ -419,6 +419,51 @@ int main(int argc, char *argv[])
               QStringLiteral("missing config resets state to defaults keeping configPath"));
     }
 
+    // --- 4e. Window placement persistence round-trip -------------------------
+    {
+        QString error;
+        const QString cfgPath = QDir(tempDir).filePath(QStringLiteral("placement-config.json"));
+        AppState state;
+        state.configPath = cfgPath;
+        state.placement.valid = true;
+        state.placement.x = -1420;
+        state.placement.y = 315;
+        state.placement.width = 448;
+        state.placement.height = 690;
+        state.placement.dockedTop = true;
+        state.placement.dockedCollapsed = true;
+        state.placement.screenName = QStringLiteral("DISPLAY-TEST");
+        check(Backend::saveConfig(state, &error), QStringLiteral("placement config saves"));
+
+        AppState loaded;
+        loaded.configPath = cfgPath;
+        check(Backend::loadConfig(loaded, &error) == Backend::LoadResult::Loaded,
+              QStringLiteral("placement config reloads"));
+        check(loaded.placement.valid && loaded.placement.x == -1420 && loaded.placement.y == 315 &&
+                  loaded.placement.width == 448 && loaded.placement.height == 690 &&
+                  loaded.placement.dockedTop && loaded.placement.dockedCollapsed &&
+                  loaded.placement.screenName == QStringLiteral("DISPLAY-TEST"),
+              QStringLiteral("window placement fields round-trip exactly"));
+
+        // dockedCollapsed is meaningless without dockedTop.
+        {
+            QFile f(cfgPath);
+            f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+            f.write("{\"window\":{\"width\":0,\"height\":600,\"dockedTop\":false,\"dockedCollapsed\":true}}");
+        }
+        AppState badSize;
+        badSize.configPath = cfgPath;
+        check(Backend::loadConfig(badSize) == Backend::LoadResult::Loaded && !badSize.placement.valid,
+              QStringLiteral("invalid window dimensions are not treated as a valid placement"));
+        check(!badSize.placement.dockedCollapsed,
+              QStringLiteral("dockedCollapsed stays false when dockedTop is false"));
+
+        loaded.configPath = QDir(tempDir).filePath(QStringLiteral("placement-missing.json"));
+        loaded.placement.valid = true;
+        check(Backend::loadConfig(loaded) == Backend::LoadResult::Missing && !loaded.placement.valid,
+              QStringLiteral("missing config resets remembered window placement"));
+    }
+
     // --- 5. Launch / folder error handling / normalization ----------------
     {
         AppEntry exitEntry;

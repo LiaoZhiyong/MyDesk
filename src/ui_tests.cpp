@@ -29,6 +29,7 @@
 #include <QTextStream>
 #include <QToolButton>
 #include <QUuid>
+#include <QWindow>
 #include <QtTest/QtTest>
 
 #include <windows.h>
@@ -949,8 +950,10 @@ int main(int argc, char *argv[])
         w.show();
         QTest::qWait(100);
         HWND hwnd = reinterpret_cast<HWND>(w.winId());
-        check((GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0,
-              QStringLiteral("native-state: pinned=true applies WS_EX_TOPMOST on startup"));
+        const LONG_PTR pinnedEx = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+        check((pinnedEx & WS_EX_TOPMOST) != 0,
+              QStringLiteral("native-state: pinned=true applies WS_EX_TOPMOST on startup (exStyle=0x%1 visible=%2)")
+                  .arg(pinnedEx, 0, 16).arg(w.isVisible()));
 
         ShowWindow(hwnd, SW_MAXIMIZE);
         QTest::qWait(120);
@@ -1433,6 +1436,137 @@ int main(int argc, char *argv[])
         }
         check(recovered, QStringLiteral("watch: recreated mapping directory automatically rescans without restart"));
         w.hide();
+    }
+
+    // 5h. Window position, size and top-dock state are remembered and restored.
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("window-config.json"));
+        auto writeRoot = [&](const QJsonObject &obj) {
+            QFile f(configPath);
+            return f.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                   f.write(QJsonDocument(obj).toJson(QJsonDocument::Indented)) > 0;
+        };
+        auto readRoot = [&]() {
+            QFile f(configPath);
+            return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+        };
+        QJsonObject base; base.insert(QStringLiteral("groups"), QJsonArray());
+        writeRoot(base);
+
+        QScreen *sc = QGuiApplication::primaryScreen();
+        const QRect avail = sc->availableGeometry();
+        const int wTarget = qMin(430, qMax(380, avail.width() - 40));
+        const int hTarget = qMin(600, qMax(480, avail.height() - 40));
+        const QPoint targetPos(avail.left() + qMin(180, qMax(30, avail.width() - wTarget - 40)),
+                               avail.top() + qMin(130, qMax(30, avail.height() - hTarget - 40)));
+
+        int savedW = 0, savedH = 0;
+        QPoint savedPos;
+        {
+            MainWindow w(configPath, false);
+            w.devSetDockPollingEnabled(false);
+            w.show();
+            QTest::qWait(80);
+            w.setCardSize(wTarget, hTarget);
+            w.windowHandle()->setPosition(targetPos);
+            // Debounced move persistence should write within ~600ms without closing.
+            QTest::qWait(850);
+            const QJsonObject win = readRoot().value(QStringLiteral("window")).toObject();
+            check(!win.isEmpty() && qAbs(win.value(QStringLiteral("x")).toInt() - targetPos.x()) <= 2 &&
+                      qAbs(win.value(QStringLiteral("y")).toInt() - targetPos.y()) <= 2,
+                  QStringLiteral("placement: move position saved by debounce timer"));
+            const QSize beforeSize = w.size();
+            w.resize(beforeSize.width() + 16, beforeSize.height() + 12);
+            w.flushWindowState();
+            savedW = w.width();
+            savedH = w.height();
+            savedPos = w.devWindowTopLeft();
+            check(savedW == wTarget + 16 && savedH == hTarget + 12,
+                  QStringLiteral("placement: resized width and height captured"));
+            w.hide();
+        }
+
+        {
+            MainWindow restored(configPath, false);
+            restored.devSetDockPollingEnabled(false);
+            restored.show();
+            QTest::qWait(120);
+            check(!restored.devWindowDocked() &&
+                      qAbs(restored.width() - savedW) <= 2 && qAbs(restored.height() - savedH) <= 2 &&
+                      qAbs(restored.devWindowTopLeft().x() - savedPos.x()) <= 3 &&
+                      qAbs(restored.devWindowTopLeft().y() - savedPos.y()) <= 3,
+                  QStringLiteral("placement: restart restores saved position and size"));
+
+            // Close must immediately persist a fresh position without waiting for debounce.
+            const QPoint closePos(savedPos.x() + 40, savedPos.y() + 25);
+            restored.windowHandle()->setPosition(closePos);
+            restored.close();
+            qApp->setQuitOnLastWindowClosed(false);
+            QTest::qWait(30);
+            const QJsonObject win = readRoot().value(QStringLiteral("window")).toObject();
+            check(qAbs(win.value(QStringLiteral("x")).toInt() - closePos.x()) <= 3 &&
+                      qAbs(win.value(QStringLiteral("y")).toInt() - closePos.y()) <= 3,
+                  QStringLiteral("placement: closing immediately flushes latest position"));
+        }
+
+        // Off-screen / unplugged monitor coordinates fall back into a visible work area.
+        {
+            QJsonObject wobj;
+            wobj.insert(QStringLiteral("x"), 999999);
+            wobj.insert(QStringLiteral("y"), -999999);
+            wobj.insert(QStringLiteral("width"), 400);
+            wobj.insert(QStringLiteral("height"), 560);
+            wobj.insert(QStringLiteral("dockedTop"), false);
+            wobj.insert(QStringLiteral("screenName"), QStringLiteral("missing-monitor-xyz"));
+            QJsonObject root = base; root.insert(QStringLiteral("window"), wobj);
+            writeRoot(root);
+            MainWindow w(configPath, false);
+            w.devSetDockPollingEnabled(false);
+            w.show(); QTest::qWait(100);
+            check(!w.devWindowDocked() && avail.contains(QRect(w.devWindowTopLeft(), w.size())),
+                  QStringLiteral("placement: stale off-screen coordinates are clamped into work area"));
+            w.hide();
+        }
+
+        // Top dock with collapsed 4px strip and revealed dock states both restore.
+        for (int collapsed = 1; collapsed >= 0; --collapsed) {
+            QJsonObject wobj;
+            wobj.insert(QStringLiteral("x"), avail.left() + 90);
+            wobj.insert(QStringLiteral("y"), avail.top() + 300);
+            wobj.insert(QStringLiteral("width"), 390);
+            wobj.insert(QStringLiteral("height"), 560);
+            wobj.insert(QStringLiteral("dockedTop"), true);
+            wobj.insert(QStringLiteral("dockedCollapsed"), collapsed != 0);
+            wobj.insert(QStringLiteral("screenName"), sc->name());
+            QJsonObject root = base; root.insert(QStringLiteral("window"), wobj);
+            writeRoot(root);
+            MainWindow w(configPath, false);
+            w.devSetDockPollingEnabled(false);
+            w.show(); QTest::qWait(120);
+            const QPoint pos = w.devWindowTopLeft();
+            const int expectedY = collapsed ? (avail.top() - w.height() + 4) : avail.top();
+            const bool topmostNow = (GetWindowLongPtr(reinterpret_cast<HWND>(w.winId()), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+            check(w.devWindowDocked() && w.devWindowDockCollapsed() == (collapsed != 0) &&
+                      pos.y() == expectedY && topmostNow,
+                  QString(collapsed ? QStringLiteral("placement: collapsed top dock and 4px strip restore")
+                                    : QStringLiteral("placement: revealed top dock state restores")) +
+                      QStringLiteral(" [docked=%1 collapsed=%2 posY=%3 expectedY=%4 height=%5 topmost=%6]")
+                          .arg(w.devWindowDocked()).arg(w.devWindowDockCollapsed()).arg(pos.y()).arg(expectedY).arg(w.height()).arg(topmostNow));
+            w.hide();
+        }
+
+        // Screenshot / remember=false mode never writes window placement into config.
+        writeRoot(base);
+        {
+            MainWindow w(configPath, false, nullptr, false);
+            w.show();
+            w.setCardSize(420, 600);
+            w.flushWindowState();
+            check(!readRoot().contains(QStringLiteral("window")),
+                  QStringLiteral("placement: remember=false mode leaves config free of window state"));
+            w.hide();
+        }
     }
 
     QTextStream(stdout) << "UI RESULT: " << g_pass << " passed, " << g_fail << " failed\n";

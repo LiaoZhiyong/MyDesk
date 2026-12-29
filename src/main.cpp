@@ -86,7 +86,7 @@ int main(int argc, char *argv[])
         }
     }
 
-    MainWindow window(configPath, enableTray);
+    MainWindow window(configPath, enableTray, nullptr, !captureMode);
 
     if (captureMode && parser.isSet(heightOpt)) {
         bool ok = false;

@@ -27,8 +27,11 @@ class TitleBar;
 
 class MainWindow : public QWidget {
 public:
-    explicit MainWindow(const QString &configPath, bool enableTray = true, QWidget *parent = nullptr);
+    explicit MainWindow(const QString &configPath, bool enableTray = true, QWidget *parent = nullptr,
+                        bool rememberWindowPlacement = true);
     ~MainWindow() override;
+
+    void flushWindowState();
 
     // Small hooks used by the offscreen screenshot mode and backend tests.
     void setCardSize(int width, int height);
@@ -50,9 +53,11 @@ public:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void moveEvent(QMoveEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void changeEvent(QEvent *event) override;
+    bool event(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -65,6 +70,9 @@ private:
     void applyNativeTargetRect();
     void saveState();
     void applyAppearance();
+    void restoreWindowPlacement();
+    void captureWindowPlacement();
+    void scheduleWindowStateSave();
     void refreshAll();
     void updateChrome();
     void clearSearchSilently();
@@ -100,6 +108,7 @@ private:
     void showWindowFromTray();
     void hideToTray();
     void applyAlwaysOnTop(bool pinned);
+    void scheduleTopmostReassert();
 
     void setupDockBehavior();
     void beginWindowDrag(const QPoint &globalCursor);
@@ -128,7 +137,10 @@ private:
     int m_noticeSerial = 0;
     QString m_launchAtLoginValueName = QStringLiteral("MyDesk");
     bool m_enableTray = true;
+    bool m_rememberWindowPlacement = true;
+    bool m_placementReady = false;
     bool m_quitting = false;
+    bool m_topmostReassertPending = false;
     bool m_trayHintShown = false;
     int m_desiredWidth = 380;
     int m_desiredHeight = 820;
@@ -153,6 +165,7 @@ private:
     QHash<QString, qint64> m_scanGeneration;
     QSet<QString> m_rescanRequested;
     QTimer *m_watchHealthTimer = nullptr;
+    QTimer *m_windowStateSaveTimer = nullptr;
     qint64 m_nextScanGeneration = 0;
     std::shared_ptr<ScanContext> m_scanContext;
     int m_trayRetryCount = 0;

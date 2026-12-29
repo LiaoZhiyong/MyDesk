@@ -40,6 +40,17 @@ struct Group {
     QVector<DirEntry> dirs;
 };
 
+struct WindowPlacement {
+    bool valid = false;
+    int x = 0;              // Qt logical global coordinates
+    int y = 0;
+    int width = 380;
+    int height = 820;
+    bool dockedTop = false;          // top-edge auto-hide docking state
+    bool dockedCollapsed = false;    // collapsed to the 4px trigger strip vs revealed
+    QString screenName;
+};
+
 struct AppState {
     QVector<Group> groups;
     ViewMode viewMode = ViewMode::List;  // default view mode for new groups / search results
@@ -47,6 +58,7 @@ struct AppState {
     QString fontFamily;                  // empty = default Segoe UI / Microsoft YaHei UI chain
     int fontSize = 12;                   // base pixel size (10-20); 12 matches the built-in layout
     QString configPath;
+    WindowPlacement placement;
 };
 
 namespace Backend {

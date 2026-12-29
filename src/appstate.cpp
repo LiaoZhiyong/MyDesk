@@ -568,6 +568,7 @@ LoadResult loadConfig(AppState &state, QString *error)
         state.pinned = false;
         state.fontFamily.clear();
         state.fontSize = 12;
+        state.placement = WindowPlacement();
         return LoadResult::Missing;
     }
     if (!file.open(QIODevice::ReadOnly)) {
@@ -594,6 +595,21 @@ LoadResult loadConfig(AppState &state, QString *error)
     next.pinned = root.value(QStringLiteral("pinned")).toBool(false);
     next.fontFamily = root.value(QStringLiteral("fontFamily")).toString().trimmed();
     next.fontSize = qBound(10, root.value(QStringLiteral("fontSize")).toInt(12), 20);
+
+    const QJsonValue windowValue = root.value(QStringLiteral("window"));
+    if (windowValue.isObject()) {
+        const QJsonObject win = windowValue.toObject();
+        WindowPlacement p;
+        p.width = win.value(QStringLiteral("width")).toInt(0);
+        p.height = win.value(QStringLiteral("height")).toInt(0);
+        p.x = win.value(QStringLiteral("x")).toInt(0);
+        p.y = win.value(QStringLiteral("y")).toInt(0);
+        p.dockedTop = win.value(QStringLiteral("dockedTop")).toBool(false);
+        p.dockedCollapsed = p.dockedTop && win.value(QStringLiteral("dockedCollapsed")).toBool(false);
+        p.screenName = win.value(QStringLiteral("screenName")).toString();
+        p.valid = (p.width >= 100 && p.height >= 100);
+        next.placement = p;
+    }
 
     const QJsonArray groups = root.value(QStringLiteral("groups")).toArray();
     for (const QJsonValue &value : groups) {
@@ -638,6 +654,17 @@ bool saveConfig(const AppState &state, QString *error)
     root.insert(QStringLiteral("pinned"), state.pinned);
     root.insert(QStringLiteral("fontFamily"), state.fontFamily);
     root.insert(QStringLiteral("fontSize"), qBound(10, state.fontSize, 20));
+    if (state.placement.valid) {
+        QJsonObject win;
+        win.insert(QStringLiteral("x"), state.placement.x);
+        win.insert(QStringLiteral("y"), state.placement.y);
+        win.insert(QStringLiteral("width"), state.placement.width);
+        win.insert(QStringLiteral("height"), state.placement.height);
+        win.insert(QStringLiteral("dockedTop"), state.placement.dockedTop);
+        win.insert(QStringLiteral("dockedCollapsed"), state.placement.dockedCollapsed);
+        win.insert(QStringLiteral("screenName"), state.placement.screenName);
+        root.insert(QStringLiteral("window"), win);
+    }
 
     QJsonArray groups;
     for (const Group &group : state.groups) {
