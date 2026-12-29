@@ -20,6 +20,7 @@ public:
     void closeOverlay();
     bool isOpen() const { return m_open; }
     void relayout();
+    void refreshFonts();
 
 signals:
     void submitted(const QString &name, const QString &path);

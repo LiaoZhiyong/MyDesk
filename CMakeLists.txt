@@ -17,6 +17,8 @@ set(MYDESK_SOURCES
     src/addgroupoverlay.h
     src/confirmoverlay.cpp
     src/confirmoverlay.h
+    src/settingsoverlay.cpp
+    src/settingsoverlay.h
     src/applistview.cpp
     src/applistview.h
     src/appstate.cpp
@@ -70,6 +72,7 @@ add_executable(MyDeskUiTests
     src/chrome.cpp src/chrome.h
     src/addgroupoverlay.cpp src/addgroupoverlay.h
     src/confirmoverlay.cpp src/confirmoverlay.h
+    src/settingsoverlay.cpp src/settingsoverlay.h
     src/applistview.cpp src/applistview.h
     src/appstate.cpp src/appstate.h
     src/icondraw.cpp src/icondraw.h

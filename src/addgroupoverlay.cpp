@@ -491,6 +491,22 @@ void AddGroupOverlay::closeOverlay()
     if (parentWidget()) parentWidget()->setFocus(Qt::OtherFocusReason);
 }
 
+void AddGroupOverlay::refreshFonts()
+{
+    m_title->setFont(Theme::font(15, QFont::DemiBold));
+    m_subtitle->setFont(Theme::font(12, QFont::Normal));
+    m_nameLabel->setFont(Theme::font(12, QFont::DemiBold));
+    m_nameEdit->setFont(Theme::font(13, QFont::Normal));
+    m_dirLabel->setFont(Theme::font(12, QFont::DemiBold));
+    m_dirEdit->setFont(Theme::font(13, QFont::Normal));
+    m_pickBtn->setFont(Theme::font(12, QFont::DemiBold));
+    m_hintText->setFont(Theme::font(12, QFont::Normal));
+    m_error->setFont(Theme::font(12, QFont::Normal));
+    m_cancelBtn->setFont(Theme::font(13, QFont::DemiBold));
+    m_submitBtn->setFont(Theme::font(13, QFont::DemiBold));
+    relayout();
+}
+
 void AddGroupOverlay::relayout()
 {
     if (!m_card) return;

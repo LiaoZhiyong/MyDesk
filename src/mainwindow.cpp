@@ -5,6 +5,7 @@
 #include "chrome.h"
 #include "confirmoverlay.h"
 #include "icondraw.h"
+#include "settingsoverlay.h"
 #include "theme.h"
 
 #include <QAction>
@@ -81,10 +82,6 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
 {
     setWindowTitle(QStringLiteral("MyDesk · 桌面抽屉"));
     setWindowIcon(makeBrandIcon());
-    // Keep the native overlapped style so DWM paints its own window shadow. The native
-    // non-client frame is removed in nativeEvent(WM_NCCALCSIZE), so the widget covers the
-    // whole window. The window is opaque (no WA_TranslucentBackground): no layered window,
-    // native DWM shadow available, and text can use ClearType.
     setWindowFlags(Qt::Window);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
     setMinimumSize(kMinWindowWidth, kMinWindowHeight);
@@ -107,6 +104,7 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
     resize(m_desiredWidth, m_desiredHeight);
 
     prepareNativeWindow();
+    applyAppearance();
 
     refreshAll();
     setupTray();
@@ -132,13 +130,14 @@ void MainWindow::setupUi()
     m_bottomBar = new BottomBar(this);
     m_overlay = new AddGroupOverlay(this);
     m_confirm = new ConfirmOverlay(this);
+    m_settingsOverlay = new SettingsOverlay(this);
 
     setObjectName(QStringLiteral("mainWindow"));
     m_listView->setObjectName(QStringLiteral("appListView"));
     m_searchBox->edit()->installEventFilter(this);
 
     connect(m_titleBar, &TitleBar::pinClicked, this, &MainWindow::onPinClicked);
-    connect(m_titleBar, &TitleBar::minimizeClicked, this, &MainWindow::onMinimizeClicked);
+    connect(m_titleBar, &TitleBar::settingsClicked, this, &MainWindow::onSettingsClicked);
     connect(m_titleBar, &TitleBar::closeClicked, this, &MainWindow::onCloseClicked);
     setupDockBehavior();
     connect(m_searchBox->edit(), &QLineEdit::textChanged, this, &MainWindow::onSearchChanged);
@@ -153,14 +152,7 @@ void MainWindow::setupUi()
     connect(m_overlay, &AddGroupOverlay::submitted, this, &MainWindow::onGroupSubmitted);
     connect(m_confirm, &ConfirmOverlay::confirmed, this, &MainWindow::onGroupDeleteConfirmed);
     connect(m_bottomBar->addGroupButton(), &QToolButton::clicked, this, &MainWindow::onAddGroupClicked);
-
-    m_focusSearchShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
-    m_focusSearchShortcut->setContext(Qt::WindowShortcut);
-    connect(m_focusSearchShortcut, &QShortcut::activated, this, [this]() {
-        if (anyOverlayOpen()) return;
-        m_searchBox->edit()->setFocus(Qt::ShortcutFocusReason);
-        m_searchBox->edit()->selectAll();
-    });
+    connect(m_settingsOverlay, &SettingsOverlay::settingsChanged, this, &MainWindow::onSettingsChanged);
 
     m_escapeShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     m_escapeShortcut->setContext(Qt::WindowShortcut);
@@ -171,6 +163,10 @@ void MainWindow::setupUi()
         }
         if (m_overlay->isOpen()) {
             m_overlay->closeOverlay();
+            return;
+        }
+        if (m_settingsOverlay->isOpen()) {
+            m_settingsOverlay->closeOverlay();
             return;
         }
         if (!m_query.isEmpty() || !m_searchBox->edit()->text().isEmpty()) {
@@ -242,7 +238,21 @@ void MainWindow::onWatcherTriggered()
 
 bool MainWindow::anyOverlayOpen() const
 {
-    return (m_overlay && m_overlay->isOpen()) || (m_confirm && m_confirm->isOpen());
+    return (m_overlay && m_overlay->isOpen())
+        || (m_confirm && m_confirm->isOpen())
+        || (m_settingsOverlay && m_settingsOverlay->isOpen());
+}
+
+void MainWindow::applyAppearance()
+{
+    Theme::setFontPreferences(m_state.fontFamily, m_state.fontSize);
+    m_titleBar->update();
+    m_searchBox->refreshFonts();
+    m_bottomBar->refreshFonts();
+    m_overlay->refreshFonts();
+    m_confirm->refreshFonts();
+    m_settingsOverlay->refreshFonts();
+    m_listView->configure(m_query);
 }
 
 void MainWindow::saveState()
@@ -400,12 +410,6 @@ void MainWindow::onPinClicked()
     m_titleBar->setPinned(m_state.pinned);
 }
 
-void MainWindow::onMinimizeClicked()
-{
-    resetDockState();
-    showMinimized();
-}
-
 void MainWindow::hideToTray()
 {
     hide();
@@ -471,6 +475,10 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
                 m_overlay->closeOverlay();
                 return true;
             }
+            if (m_settingsOverlay->isOpen()) {
+                m_settingsOverlay->closeOverlay();
+                return true;
+            }
             if (!m_searchBox->edit()->text().isEmpty() || !m_query.isEmpty()) {
                 clearSearchSilently();
                 refreshAll();
@@ -499,6 +507,20 @@ void MainWindow::onAddGroupClicked()
                                        ? m_lastDir
                                        : QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
     m_overlay->open();
+}
+
+void MainWindow::onSettingsClicked()
+{
+    if (anyOverlayOpen()) return;
+    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize);
+}
+
+void MainWindow::onSettingsChanged(const QString &fontFamily, int fontSize)
+{
+    m_state.fontFamily = fontFamily.trimmed();
+    m_state.fontSize = qBound(10, fontSize, 20);
+    applyAppearance();
+    saveState();
 }
 
 void MainWindow::onGroupSubmitted(const QString &name, const QString &path)
@@ -660,6 +682,27 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, long *r
 {
     if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
         MSG *msg = static_cast<MSG *>(message);
+        // Another launch sent us the single-instance activation request. Handle it inside
+        // the running process so dock state is restored and foreground activation is allowed.
+        if (msg->message != 0
+            && msg->message == RegisterWindowMessageW(L"MyDesk_ActivateExistingInstance_v1")) {
+            if (m_dockState == DockState::Top && m_dockCollapsed) revealDockedWindow();
+            HWND hwnd = reinterpret_cast<HWND>(msg->hwnd);
+            if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+            else ShowWindow(hwnd, SW_SHOW); // Also restore native visibility even if Qt cached visible=true.
+            showWindowFromTray();
+            HWND fg = GetForegroundWindow();
+            const DWORD curTid = GetCurrentThreadId();
+            DWORD fgTid = 0;
+            if (fg) fgTid = GetWindowThreadProcessId(fg, nullptr);
+            if (fgTid && fgTid != curTid) AttachThreadInput(curTid, fgTid, TRUE);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            SetActiveWindow(hwnd);
+            if (fgTid && fgTid != curTid) AttachThreadInput(curTid, fgTid, FALSE);
+            *result = 0;
+            return true;
+        }
         if (msg->message == WM_NCCALCSIZE && msg->wParam) {
             // Client area covers the entire window; the native title bar disappears while
             // the WS_THICKFRAME style keeps DWM's native shadow.
@@ -712,8 +755,9 @@ void MainWindow::resizeEvent(QResizeEvent *event)
     const int cw = width();
     const int ch = height();
     if (m_titleBar) m_titleBar->setGeometry(0, 0, cw, 40);
-    if (m_searchBox) m_searchBox->setGeometry(13, 50, cw - 26, 34);
-    const int listTop = 94;
+    // Match the list selection highlight's 5px inset on all four sides of the search box.
+    if (m_searchBox) m_searchBox->setGeometry(5, 45, cw - 10, 34);
+    const int listTop = 84; // titlebar 40 + gap 5 + search 34 + gap 5
     const int bottomH = 42;
     if (m_listView) m_listView->setGeometry(0, listTop, cw, qMax(0, ch - listTop - bottomH));
     if (m_bottomBar) m_bottomBar->setGeometry(0, ch - bottomH, cw, bottomH);
@@ -724,6 +768,10 @@ void MainWindow::resizeEvent(QResizeEvent *event)
     if (m_confirm) {
         m_confirm->setGeometry(0, 0, cw, ch);
         if (m_confirm->isOpen()) m_confirm->relayout();
+    }
+    if (m_settingsOverlay) {
+        m_settingsOverlay->setGeometry(0, 0, cw, ch);
+        if (m_settingsOverlay->isOpen()) m_settingsOverlay->relayout();
     }
     if (m_dockState == DockState::Top && m_dockAvail.isValid() && !m_dockAnimating) {
         const int maxX = qMax(m_dockAvail.left(), m_dockAvail.right() + 1 - cw);
@@ -837,10 +885,9 @@ void MainWindow::moveWindowDrag(const QPoint &globalCursor)
     const QRect avail = screen ? screen->availableGeometry() : QRect(0, 0, 1920, 1080);
 
     const QPoint desired = globalCursor - m_dragGrabOffset;
-    const QPoint clamped = clampToWorkArea(desired, avail);
-    setWindowTopLeft(clamped);
+    setWindowTopLeft(desired);
 
-    m_dragLastPos = clamped;
+    m_dragLastPos = desired;
     m_dragDesiredTop = desired.y();
     m_dragAvail = avail;
 }
@@ -1002,6 +1049,11 @@ void MainWindow::devSelectAppByName(const QString &name)
 void MainWindow::devOpenAddGroup()
 {
     onAddGroupClicked();
+}
+
+void MainWindow::devOpenSettings()
+{
+    onSettingsClicked();
 }
 
 void MainWindow::devWindowDragStart(const QPoint &globalCursor)

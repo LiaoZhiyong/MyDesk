@@ -4,9 +4,11 @@
 #include "chrome.h"
 #include "confirmoverlay.h"
 #include "mainwindow.h"
+#include "settingsoverlay.h"
 #include "theme.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFontMetrics>
@@ -17,6 +19,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
+#include <QSlider>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QToolButton>
@@ -560,6 +564,91 @@ int main(int argc, char *argv[])
     }
 
     // -----------------------------------------------------------------------
+    // 3c. Settings: bottom bar button, font / font size and persistence
+    // -----------------------------------------------------------------------
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("config.json"));
+        check(QFile::copy(sampleConfigPath(), configPath), QStringLiteral("settings: copy sample config"));
+
+        QString chosenFamily;
+        {
+            MainWindow w(configPath, false);
+            w.setCardSize(420, 820);
+            w.show();
+            QTest::qWait(120);
+            w.devSetDockPollingEnabled(false);
+
+            auto *titleBar = w.findChild<TitleBar *>(QStringLiteral("titleBar"));
+            auto *bottomSettingsBtn = w.findChild<QToolButton *>(QStringLiteral("settingsBtn"));
+            auto *overlay = w.findChild<SettingsOverlay *>(QStringLiteral("settingsOverlay"));
+            check(titleBar && !bottomSettingsBtn && overlay,
+                  QStringLiteral("settings: settings button moved off bottom bar into title bar"));
+            check(overlay && !overlay->isOpen(), QStringLiteral("settings: overlay starts closed"));
+
+            // TitleBar buttons (0=settings, 1=pin, 2=close) are painted at fixed 28x28 rects.
+            const qreal closeX = titleBar->width() - 36.0;
+            const qreal settingsCenterX = (closeX - 29.0 - 36.0) + 14.0;
+            QTest::mouseClick(titleBar, Qt::LeftButton, Qt::NoModifier,
+                              QPoint(qRound(settingsCenterX), 20));
+            QTest::qWait(60);
+            check(overlay->isOpen(), QStringLiteral("settings: clicking title bar settings button opens overlay"));
+
+            check(overlay->fontCombo()->currentData().toString().isEmpty()
+                      && overlay->fontSizeSpin()->value() == 12,
+                  QStringLiteral("settings: default values are default font and 12px"));
+
+            if (overlay->fontCombo()->count() > 1) {
+                overlay->fontCombo()->setCurrentIndex(1);
+                chosenFamily = overlay->fontCombo()->currentData().toString();
+            }
+            overlay->fontSizeSpin()->setValue(15);
+            QTest::qWait(80);
+
+            check(qAbs(w.windowOpacity() - 1.0) < 0.001 && !w.testAttribute(Qt::WA_TranslucentBackground),
+                  QStringLiteral("settings: window remains opaque native window"));
+            check(Theme::fontBaseSize() == 15 && Theme::font(12).pixelSize() == 15,
+                  QStringLiteral("settings: font size applied live"));
+
+            overlay->closeOverlay();
+            check(!overlay->isOpen(), QStringLiteral("settings: closeOverlay closes overlay"));
+            w.hide();
+            QTest::qWait(50);
+        }
+
+        AppState saved;
+        saved.configPath = configPath;
+        check(Backend::loadConfig(saved) == Backend::LoadResult::Loaded
+                  && saved.fontSize == 15
+                  && saved.fontFamily == chosenFamily,
+              QStringLiteral("settings: fontFamily and fontSize persisted to config"));
+
+        {
+            MainWindow w2(configPath, false);
+            w2.setCardSize(420, 820);
+            w2.show();
+            QTest::qWait(120);
+            w2.devSetDockPollingEnabled(false);
+            check(Theme::fontBaseSize() == 15 && qAbs(w2.windowOpacity() - 1.0) < 0.001,
+                  QStringLiteral("settings: font size restored from config on startup, window opaque"));
+
+            w2.devOpenSettings();
+            QTest::qWait(40);
+            auto *overlay = w2.findChild<SettingsOverlay *>(QStringLiteral("settingsOverlay"));
+            auto *resetBtn = overlay->findChild<QPushButton *>(QStringLiteral("settingsReset"));
+            QTest::mouseClick(resetBtn, Qt::LeftButton);
+            QTest::qWait(60);
+            check(overlay->fontSizeSpin()->value() == 12
+                      && Theme::fontBaseSize() == 12 && Theme::fontFamily().isEmpty(),
+                  QStringLiteral("settings: reset restores default font and 12px"));
+            overlay->closeOverlay();
+            w2.hide();
+            QTest::qWait(50);
+        }
+        Theme::setFontPreferences(QString(), 12);
+    }
+
+    // -----------------------------------------------------------------------
     // 4. MainWindow integration: delete group with confirmation
     // -----------------------------------------------------------------------
     {
@@ -630,7 +719,7 @@ int main(int argc, char *argv[])
     }
 
     // -----------------------------------------------------------------------
-    // 4b. MainWindow: drag clamping, edge snapping and top-edge auto-hide
+    // 4b. MainWindow: free dragging, release rebound, edge snapping and top-edge auto-hide
     // -----------------------------------------------------------------------
     {
         QTemporaryDir tmp;
@@ -651,12 +740,12 @@ int main(int argc, char *argv[])
         const QPoint start = w.devWindowTopLeft();
         check(avail.contains(QRect(start, w.size())), QStringLiteral("dock: window starts inside work area"));
 
-        // Drag far past the bottom-right corner: the window stays clamped on screen and
-        // snaps flush to the bottom-right edges when released.
+        // Drag far past the bottom-right corner: the window may leave the screen while
+        // dragging and snaps back flush to the bottom-right edges when released.
         w.devWindowDragStart(start + grabOffset);
         w.devWindowDragMove(avail.bottomRight() + QPoint(10, 10));
         const QRect during(w.devWindowTopLeft(), w.size());
-        check(avail.contains(during), QStringLiteral("dock: dragging clamps window inside work area"));
+        check(!avail.contains(during), QStringLiteral("dock: dragging allows window outside work area"));
         w.devWindowDragEnd();
         QTest::qWait(30);
         const QPoint farPos = w.devWindowTopLeft();

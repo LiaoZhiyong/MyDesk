@@ -130,17 +130,67 @@ inline void applyFontRendering(QFont &f)
     }
 }
 
+namespace detail {
+
+inline QString &fontFamilyRef()
+{
+    static QString family;
+    return family;
+}
+
+inline int &fontBaseSizeRef()
+{
+    static int baseSize = 12;
+    return baseSize;
+}
+
+} // namespace detail
+
+inline void setFontPreferences(const QString &family, int baseSize)
+{
+    detail::fontFamilyRef() = family.trimmed();
+    detail::fontBaseSizeRef() = qBound(10, baseSize, 20);
+}
+
+inline QString fontFamily()
+{
+    return detail::fontFamilyRef();
+}
+
+inline int fontBaseSize()
+{
+    return detail::fontBaseSizeRef();
+}
+
+inline QStringList fontFamilies(const QString &preferred = QString())
+{
+    const QString custom = preferred.isEmpty() ? detail::fontFamilyRef() : preferred;
+    if (!custom.isEmpty()) {
+        return {custom,
+                QStringLiteral("Segoe UI"),
+                QStringLiteral("Microsoft YaHei UI"),
+                QStringLiteral("Microsoft YaHei")};
+    }
+    return {QStringLiteral("Segoe UI Variable Text"),
+            QStringLiteral("Segoe UI"),
+            QStringLiteral("Microsoft YaHei UI"),
+            QStringLiteral("Microsoft YaHei")};
+}
+
+inline int scaledPixelSize(int pixelSize)
+{
+    // Keep relative hierarchy between titles, body and captions while shifting the base size.
+    return qMax(9, pixelSize + (detail::fontBaseSizeRef() - 12));
+}
+
 inline QFont font(int pixelSize, int weight = QFont::Normal)
 {
     QFont f(QStringLiteral("Segoe UI"));
     // Explicit CJK fallback: without this Qt's Windows font fallback picks SimSun (宋体)
     // for Chinese, despite Microsoft YaHei UI being installed. Mixing the families in one
     // QFont keeps Segoe UI for Latin and Microsoft YaHei UI for Chinese, matching CSS.
-    f.setFamilies({QStringLiteral("Segoe UI Variable Text"),
-                   QStringLiteral("Segoe UI"),
-                   QStringLiteral("Microsoft YaHei UI"),
-                   QStringLiteral("Microsoft YaHei")});
-    f.setPixelSize(pixelSize);
+    f.setFamilies(fontFamilies());
+    f.setPixelSize(scaledPixelSize(pixelSize));
     f.setWeight(weight == QFont::DemiBold ? QFont::Bold : weight);
     applyFontRendering(f);
     return f;
@@ -149,11 +199,8 @@ inline QFont font(int pixelSize, int weight = QFont::Normal)
 inline QFont latinFont(int pixelSize, int weight = QFont::DemiBold)
 {
     QFont f(QStringLiteral("Segoe UI"));
-    f.setFamilies({QStringLiteral("Segoe UI Variable Text"),
-                   QStringLiteral("Segoe UI"),
-                   QStringLiteral("Microsoft YaHei UI"),
-                   QStringLiteral("Microsoft YaHei")});
-    f.setPixelSize(pixelSize);
+    f.setFamilies(fontFamilies());
+    f.setPixelSize(scaledPixelSize(pixelSize));
     f.setWeight(weight);
     applyFontRendering(f);
     return f;

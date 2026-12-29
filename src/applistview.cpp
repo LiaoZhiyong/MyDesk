@@ -44,8 +44,8 @@ QString elideText(const QFontMetrics &fm, const QString &text, qreal width)
     return fm.elidedText(text, Qt::ElideRight, qMax(0, static_cast<int>(width)));
 }
 
-// Grid captions get two centered lines: wrap when a single line is not wide enough and
-// only elide on the second line when the text still overflows.
+// Grid captions wrap into at most two top-aligned, horizontally centered lines: wrap when
+// a single line is not wide enough and only elide on the second line when text still overflows.
 void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect, const QString &text)
 {
     if (rect.width() <= 0.0 || text.isEmpty()) return;
@@ -74,8 +74,7 @@ void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect, const 
     int consumed = 0;
     for (const auto &pair : lines) consumed = qMax(consumed, pair.first + pair.second);
     const bool overflow = consumed < text.size();
-    const int lineCount = overflow ? 2 : qMin(2, lines.size());
-    const qreal top = rect.top() + (rect.height() - lineH * lineCount) / 2.0;
+    const qreal top = rect.top();
 
     auto fitLine = [&](const QString &raw, bool forceEllipsis) {
         QString s = raw.trimmed();
@@ -89,7 +88,7 @@ void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect, const 
         const QString raw = text.mid(lines[i].first, lines[i].second);
         const QString shown = fitLine(raw, i == 1 && overflow);
         p.drawText(QRectF(rect.left(), top + i * lineH, rect.width(), lineH),
-                   Qt::AlignHCenter | Qt::AlignVCenter, shown);
+                   Qt::AlignHCenter | Qt::AlignTop, shown);
     }
 }
 
@@ -524,8 +523,9 @@ struct AppListView::Private {
 
     qreal layoutGridRows(Section &s, qreal y)
     {
-        const qreal gapX = 2.0;
-        const qreal gapY = 4.0;
+        // Zero gap between cells horizontally and vertically; outer window margins unchanged.
+        const qreal gapX = 0.0;
+        const qreal gapY = 0.0;
         const qreal cellH = 100.0;
         const qreal minCellW = 90.0;
         // Flow columns: fit as many >= 90px cells as the available width allows, then let

@@ -16,6 +16,7 @@ public:
     void closeOverlay();
     bool isOpen() const { return m_open; }
     void relayout();
+    void refreshFonts();
 
 signals:
     void confirmed();

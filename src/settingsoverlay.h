@@ -1,0 +1,58 @@
+#pragma once
+
+#include <QString>
+#include <QWidget>
+
+class QComboBox;
+class QFrame;
+class QLabel;
+class QPushButton;
+class QSpinBox;
+class QToolButton;
+
+class SettingsOverlay : public QWidget {
+    Q_OBJECT
+public:
+    explicit SettingsOverlay(QWidget *parent = nullptr);
+
+    void open(const QString &fontFamily, int fontSize);
+    void closeOverlay();
+    bool isOpen() const { return m_open; }
+    void relayout();
+    void refreshFonts();
+
+    QComboBox *fontCombo() const { return m_fontCombo; }
+    QSpinBox *fontSizeSpin() const { return m_fontSizeSpin; }
+
+signals:
+    void settingsChanged(const QString &fontFamily, int fontSize);
+    void closed();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+
+private:
+    void applyTheme();
+    void refreshFontsInternal();
+    void emitCurrentSettings();
+    void resetToDefaults();
+
+    QFrame *m_card = nullptr;
+    QLabel *m_iconBadge = nullptr;
+    QLabel *m_title = nullptr;
+    QLabel *m_subtitle = nullptr;
+    QLabel *m_fontLabel = nullptr;
+    QLabel *m_sizeLabel = nullptr;
+    QLabel *m_sizeHint = nullptr;
+    QLabel *m_previewLabel = nullptr;
+    QComboBox *m_fontCombo = nullptr;
+    QSpinBox *m_fontSizeSpin = nullptr;
+    QPushButton *m_resetBtn = nullptr;
+    QPushButton *m_doneBtn = nullptr;
+    QToolButton *m_closeBtn = nullptr;
+
+    bool m_open = false;
+    bool m_loading = false;
+};

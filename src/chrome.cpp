@@ -74,13 +74,13 @@ int TitleBar::buttonAt(const QPointF &pos) const
 
 void TitleBar::updateToolTip(int hover)
 {
-    static const char *labels[3] = {"窗口置顶", "最小化", "关闭"};
+    static const char *labels[3] = {"设置", "窗口置顶", "关闭"};
     if (hover < 0) {
         QToolTip::hideText();
         return;
     }
     QString text = QString::fromUtf8(labels[hover]);
-    if (hover == 0 && m_pinned) text = QStringLiteral("取消置顶");
+    if (hover == 1 && m_pinned) text = QStringLiteral("取消置顶");
     QToolTip::showText(QCursor::pos(), text, this);
 }
 
@@ -122,7 +122,7 @@ void TitleBar::paintEvent(QPaintEvent *event)
     p.setPen(c.text3);
     p.drawText(QRectF(tagX + 7.0, 0, 76.0, height()), Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("桌面抽屉"));
 
-    // Divider between pin and window controls
+    // Divider between settings and window controls
     p.setPen(QPen(c.lineStrong, 1.0));
     const qreal dividerX = buttonRect(1).left() - 4.0;
     p.drawLine(QPointF(dividerX, height() / 2.0 - 7.0), QPointF(dividerX, height() / 2.0 + 7.0));
@@ -134,10 +134,10 @@ void TitleBar::paintEvent(QPaintEvent *event)
         if (hover) {
             p.setPen(Qt::NoPen);
             if (i == 2) p.setBrush(QColor(0xe5, 0x48, 0x4d));
-            else if (i == 0 && m_pinned) p.setBrush(Theme::mix(c.accentSoft, c.accent, 0.15));
+            else if (i == 1 && m_pinned) p.setBrush(Theme::mix(c.accentSoft, c.accent, 0.15));
             else p.setBrush(hoverTint(c.text, 17));
             p.drawRect(r);
-        } else if (i == 0 && m_pinned) {
+        } else if (i == 1 && m_pinned) {
             p.setPen(Qt::NoPen);
             p.setBrush(c.accentSoft);
             p.drawRect(r);
@@ -145,15 +145,15 @@ void TitleBar::paintEvent(QPaintEvent *event)
 
         QColor color = c.text2;
         if (hover) color = (i == 2) ? QColor(255, 255, 255) : c.text;
-        if (i == 0 && m_pinned) color = hover ? c.accentStrong : c.accentStrong;
+        if (i == 1 && m_pinned) color = c.accentStrong;
 
         const QRectF iconRect(r.center().x() - 7.5, r.center().y() - 7.5, 15.0, 15.0);
         switch (i) {
         case 0:
-            drawIcon(p, IconId::Pin, iconRect, color, 1.9, m_pinned);
+            drawIcon(p, IconId::Settings, iconRect, color, 1.8, false);
             break;
         case 1:
-            drawIcon(p, IconId::Minus, iconRect, color, 2.0, false);
+            drawIcon(p, IconId::Pin, iconRect, color, 1.9, m_pinned);
             break;
         default:
             drawIcon(p, IconId::Close, iconRect.adjusted(0.5, 0.5, -0.5, -0.5), color, 2.0, false);
@@ -172,8 +172,8 @@ void TitleBar::mousePressEvent(QMouseEvent *event)
     if (idx >= 0) {
         QToolTip::hideText();
         switch (idx) {
-        case 0: emit pinClicked(); break;
-        case 1: emit minimizeClicked(); break;
+        case 0: emit settingsClicked(); break;
+        case 1: emit pinClicked(); break;
         default: emit closeClicked(); break;
         }
         return;
@@ -252,13 +252,6 @@ SearchBox::SearchBox(QWidget *parent)
     m_clearBtn->setVisible(false);
     layout->addWidget(m_clearBtn);
 
-    m_kbd = new QLabel(QStringLiteral("Ctrl K"), this);
-    m_kbd->setObjectName(QStringLiteral("searchKbd"));
-    m_kbd->setFont(Theme::font(9, QFont::DemiBold));
-    m_kbd->setAlignment(Qt::AlignCenter);
-    m_kbd->setFixedSize(38, 16);
-    layout->addWidget(m_kbd, 0, Qt::AlignVCenter);
-
     connect(m_clearBtn, &QToolButton::clicked, this, [this]() {
         m_edit->clear();
         m_edit->setFocus(Qt::MouseFocusReason);
@@ -287,16 +280,12 @@ void SearchBox::applyTheme()
 QLineEdit#searchInput { background: transparent; border: none; color: %TEXT%; selection-background-color: %ACCENTSOFT%; selection-color: %TEXT%; }
 QToolButton#searchClear { background-color: %CHIP%; border: none; border-radius: 0px; }
 QToolButton#searchClear:hover { background-color: %CHIPHOVER%; }
-QLabel#searchKbd { background-color: %KBD%; color: %TEXT3%; border: 1px solid %LINE%; border-radius: 0px; padding: 0px; }
 )");
     QString s = qss;
     s.replace(QStringLiteral("%TEXT%"), Theme::css(c.text));
     s.replace(QStringLiteral("%ACCENTSOFT%"), Theme::css(c.accentSoft));
     s.replace(QStringLiteral("%CHIP%"), Theme::css(c.chipBg));
     s.replace(QStringLiteral("%CHIPHOVER%"), Theme::css(Theme::mix(c.chipBg, c.text, 0.08)));
-    s.replace(QStringLiteral("%KBD%"), Theme::css(Theme::mix(c.panel, c.text, 0.03)));
-    s.replace(QStringLiteral("%TEXT3%"), Theme::css(c.text3));
-    s.replace(QStringLiteral("%LINE%"), Theme::css(c.line));
     setStyleSheet(s);
     update();
 }
@@ -304,7 +293,11 @@ QLabel#searchKbd { background-color: %KBD%; color: %TEXT3%; border: 1px solid %L
 void SearchBox::updateStateForText(bool hasText)
 {
     m_clearBtn->setVisible(hasText);
-    m_kbd->setVisible(!hasText);
+}
+
+void SearchBox::refreshFonts()
+{
+    m_edit->setFont(Theme::font(13, QFont::Normal));
 }
 
 bool SearchBox::eventFilter(QObject *watched, QEvent *event)
@@ -390,6 +383,11 @@ QLabel#statusText { color: %TEXT3%; background: transparent; }
     s.replace(QStringLiteral("%TEXT3%"), Theme::css(c.text3));
     setStyleSheet(s);
     update();
+}
+
+void BottomBar::refreshFonts()
+{
+    m_status->setFont(Theme::font(12, QFont::Normal));
 }
 
 void BottomBar::setStatus(const QString &text)

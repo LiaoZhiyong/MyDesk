@@ -103,16 +103,27 @@ void drawIcon(QPainter &p, IconId id, const QRectF &rect, const QColor &color,
         p.drawLine(QPointF(12.0, 7.4), QPointF(12.0, 12.0));
         p.drawLine(QPointF(12.0, 12.0), QPointF(15.1, 13.9));
         break;
-    case IconId::Settings:
-        p.drawEllipse(QPointF(12.0, 12.0), 5.7, 5.7);
-        for (int i = 0; i < 8; ++i) {
-            const qreal a = i * 45.0 * 3.14159265358979323846 / 180.0;
-            const QPointF p1(12.0 + std::cos(a) * 8.0, 12.0 + std::sin(a) * 8.0);
-            const QPointF p2(12.0 + std::cos(a) * 10.2, 12.0 + std::sin(a) * 10.2);
-            p.drawLine(p1, p2);
-        }
-        drawDot(p, color, 12.0, 12.0, 1.6);
+    case IconId::Settings: {
+        // Open-end wrench outline (Lucide style, 24x24 coordinate space).
+        QPainterPath path;
+        path.moveTo(14.7, 6.3);
+        path.cubicTo(14.319, 6.689, 14.319, 7.311, 14.7, 7.7);
+        path.lineTo(16.3, 9.3);
+        path.cubicTo(16.689, 9.681, 17.311, 9.681, 17.7, 9.3);
+        path.lineTo(21.47, 5.53);
+        path.cubicTo(22.5, 7.805, 22.012, 10.48, 20.246, 12.246);
+        path.cubicTo(18.48, 14.012, 15.805, 14.5, 13.53, 13.47);
+        path.lineTo(6.62, 20.38);
+        path.cubicTo(5.792, 21.208, 4.448, 21.208, 3.62, 20.38);
+        path.cubicTo(2.792, 19.552, 2.792, 18.208, 3.62, 17.38);
+        path.lineTo(10.53, 10.47);
+        path.cubicTo(9.5, 8.195, 9.988, 5.52, 11.754, 3.754);
+        path.cubicTo(13.52, 1.988, 16.195, 1.5, 18.47, 2.53);
+        path.lineTo(14.71, 6.29);
+        path.closeSubpath();
+        p.drawPath(path);
         break;
+    }
     case IconId::Pin: {
         QPainterPath path;
         path.moveTo(9.2, 4.0);

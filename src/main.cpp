@@ -33,6 +33,7 @@ int main(int argc, char *argv[])
     QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("视图：list|grid"), QStringLiteral("view"), QStringLiteral("list"));
     QCommandLineOption searchOpt(QStringLiteral("search"), QStringLiteral("预填搜索词"), QStringLiteral("text"));
     QCommandLineOption modalOpt(QStringLiteral("modal"), QStringLiteral("打开添加分组弹窗"));
+    QCommandLineOption settingsOpt(QStringLiteral("settings"), QStringLiteral("打开设置弹窗"));
     QCommandLineOption selectOpt(QStringLiteral("select"), QStringLiteral("按名称选中应用"), QStringLiteral("name"));
     QCommandLineOption heightOpt(QStringLiteral("height"), QStringLiteral("覆盖窗口高度（像素，用于截图）"), QStringLiteral("px"));
     QCommandLineOption noTrayOpt(QStringLiteral("no-tray"), QStringLiteral("禁用托盘图标"));
@@ -43,6 +44,7 @@ int main(int argc, char *argv[])
     parser.addOption(viewOpt);
     parser.addOption(searchOpt);
     parser.addOption(modalOpt);
+    parser.addOption(settingsOpt);
     parser.addOption(selectOpt);
     parser.addOption(heightOpt);
     parser.addOption(noTrayOpt);
@@ -55,15 +57,27 @@ int main(int argc, char *argv[])
 
     app.setQuitOnLastWindowClosed(!enableTray);
 
-    // Single instance via a named mutex. A second launch brings the existing window back.
+    // Single instance via a named mutex. A second launch asks the existing instance to
+    // surface its window (including tray-hidden / top-docked states) and exits immediately.
     HANDLE instanceMutex = nullptr;
     if (!captureMode && !parser.isSet(allowMultipleOpt)) {
         instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\MyDeskSingleInstance-v1");
         if (instanceMutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-            HWND existing = FindWindowW(nullptr, L"MyDesk \u00b7 \u684c\u9762\u62bd\u5c49");
+            HWND existing = nullptr;
+            // If launched by rapid double-click, allow the first instance a moment to create its HWND.
+            for (int i = 0; i < 20 && !existing; ++i) {
+                existing = FindWindowW(nullptr, L"MyDesk \u00b7 \u684c\u9762\u62bd\u5c49");
+                if (!existing) Sleep(50);
+            }
             if (existing) {
-                ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
-                SetForegroundWindow(existing);
+                const UINT activateMsg = RegisterWindowMessageW(L"MyDesk_ActivateExistingInstance_v1");
+                DWORD_PTR result = 0;
+                const LRESULT sent = SendMessageTimeoutW(existing, activateMsg, 0, 0,
+                                                         SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &result);
+                if (!sent) {
+                    ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
+                    SetForegroundWindow(existing);
+                }
             }
             CloseHandle(instanceMutex);
             return 0;
@@ -92,6 +106,9 @@ int main(int argc, char *argv[])
         }
         if (parser.isSet(modalOpt)) {
             window.devOpenAddGroup();
+        }
+        if (parser.isSet(settingsOpt)) {
+            window.devOpenSettings();
         }
 
         const QString output = parser.value(screenshotOpt);

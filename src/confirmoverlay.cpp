@@ -179,6 +179,15 @@ void ConfirmOverlay::closeOverlay()
     if (parentWidget()) parentWidget()->setFocus(Qt::OtherFocusReason);
 }
 
+void ConfirmOverlay::refreshFonts()
+{
+    m_title->setFont(Theme::font(15, QFont::DemiBold));
+    m_message->setFont(Theme::font(12, QFont::Normal));
+    m_cancelBtn->setFont(Theme::font(13, QFont::DemiBold));
+    m_deleteBtn->setFont(Theme::font(13, QFont::DemiBold));
+    relayout();
+}
+
 void ConfirmOverlay::relayout()
 {
     if (!m_card) return;

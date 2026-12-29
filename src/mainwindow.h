@@ -16,6 +16,7 @@ class QThread;
 class QVariantAnimation;
 class AddGroupOverlay;
 class ConfirmOverlay;
+class SettingsOverlay;
 class AppListView;
 class BottomBar;
 class SearchBox;
@@ -32,6 +33,7 @@ public:
     void devSetSearch(const QString &query);
     void devSelectAppByName(const QString &name);
     void devOpenAddGroup();
+    void devOpenSettings();
     void devWindowDragStart(const QPoint &globalCursor);
     void devWindowDragMove(const QPoint &globalCursor);
     void devWindowDragEnd();
@@ -58,6 +60,7 @@ private:
     void prepareNativeWindow();
     void applyNativeTargetRect();
     void saveState();
+    void applyAppearance();
     void refreshAll();
     void updateChrome();
     void clearSearchSilently();
@@ -68,9 +71,10 @@ private:
     void onGroupViewToggleRequested(const QString &groupId);
     void onGroupsReordered(const QStringList &orderedGroupIds);
     void onPinClicked();
-    void onMinimizeClicked();
     void onCloseClicked();
     void onAddGroupClicked();
+    void onSettingsClicked();
+    void onSettingsChanged(const QString &fontFamily, int fontSize);
     void onGroupSubmitted(const QString &name, const QString &path);
     void onGroupToggleRequested(const QString &groupId);
     void onGroupOpenRequested(const QString &groupId);
@@ -120,11 +124,11 @@ private:
     BottomBar *m_bottomBar = nullptr;
     AddGroupOverlay *m_overlay = nullptr;
     ConfirmOverlay *m_confirm = nullptr;
+    SettingsOverlay *m_settingsOverlay = nullptr;
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_trayMenu = nullptr;
     QFileSystemWatcher *m_watcher = nullptr;
     QTimer *m_watchTimer = nullptr;
-    QShortcut *m_focusSearchShortcut = nullptr;
     QShortcut *m_escapeShortcut = nullptr;
     QVector<QThread *> m_scanThreads;
 

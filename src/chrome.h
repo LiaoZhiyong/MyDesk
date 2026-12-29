@@ -19,7 +19,7 @@ public:
     void setDockCollapsed(bool collapsed);
 signals:
     void pinClicked();
-    void minimizeClicked();
+    void settingsClicked();
     void closeClicked();
     void dragStarted();
     void dragMoved();
@@ -46,6 +46,7 @@ public:
     explicit SearchBox(QWidget *parent = nullptr);
     QLineEdit *edit() const { return m_edit; }
     void updateStateForText(bool hasText);
+    void refreshFonts();
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
@@ -56,7 +57,6 @@ private:
     QLabel *m_icon = nullptr;
     QLineEdit *m_edit = nullptr;
     QToolButton *m_clearBtn = nullptr;
-    QLabel *m_kbd = nullptr;
     bool m_focused = false;
 };
 
@@ -66,6 +66,7 @@ public:
     explicit BottomBar(QWidget *parent = nullptr);
     QToolButton *addGroupButton() const { return m_addGroup; }
     void setStatus(const QString &text);
+    void refreshFonts();
 protected:
     void paintEvent(QPaintEvent *event) override;
 private:

@@ -44,6 +44,8 @@ struct AppState {
     QVector<Group> groups;
     ViewMode viewMode = ViewMode::List;  // default view mode for new groups / search results
     bool pinned = false;
+    QString fontFamily;                  // empty = default Segoe UI / Microsoft YaHei UI chain
+    int fontSize = 12;                   // base pixel size (10-20); 12 matches the built-in layout
     QString configPath;
 };
 
