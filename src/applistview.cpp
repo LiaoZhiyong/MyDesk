@@ -15,6 +15,7 @@
 #include <QTextLayout>
 #include <QTextOption>
 #include <QToolTip>
+#include <QVariantAnimation>
 #include <QVector>
 #include <QWheelEvent>
 
@@ -425,6 +426,9 @@ struct AppListView::Private {
     EmptyState empty;
 
     QString hoverRowKey;
+    QString flashRowKey;
+    qreal flashOpacity = 0.0;
+    QVariantAnimation *flashAnim = nullptr;
     int hoverSection = -1;
     bool hoverOpen = false;
     bool hoverDelete = false;
@@ -732,6 +736,58 @@ struct AppListView::Private {
     void updateHover(const QPointF &wt);
     void selectKey(const QString &key);
     void activateRow(const Row &row);
+
+    void resetFlash()
+    {
+        if (flashAnim) flashAnim->stop();
+        flashRowKey.clear();
+        flashOpacity = 0.0;
+        if (q) q->update();
+    }
+
+    void beginPressFlash(const QString &key)
+    {
+        if (flashAnim) flashAnim->stop();
+        flashRowKey = key;
+        flashOpacity = 1.0;
+        if (q) q->update();
+    }
+
+    void fadeFlash()
+    {
+        if (flashRowKey.isEmpty() || flashOpacity <= 0.001) {
+            flashRowKey.clear();
+            flashOpacity = 0.0;
+            if (q) q->update();
+            return;
+        }
+        if (!flashAnim) {
+            flashAnim = new QVariantAnimation(q);
+            flashAnim->setDuration(320);
+            flashAnim->setEasingCurve(QEasingCurve::OutCubic);
+            connect(flashAnim, &QVariantAnimation::valueChanged, q, [this](const QVariant &v) {
+                flashOpacity = v.toReal();
+                if (q) q->update();
+            });
+            connect(flashAnim, &QVariantAnimation::finished, q, [this]() {
+                if (flashOpacity <= 0.01) {
+                    flashOpacity = 0.0;
+                    flashRowKey.clear();
+                    if (q) q->update();
+                }
+            });
+        }
+        flashAnim->stop();
+        flashAnim->setStartValue(flashOpacity);
+        flashAnim->setEndValue(0.0);
+        flashAnim->start();
+    }
+
+    void pulseFlash(const QString &key)
+    {
+        beginPressFlash(key);
+        fadeFlash();
+    }
 };
 
 // ---------------------------------------------------------------------------
@@ -941,6 +997,7 @@ void AppListView::Private::measure()
 
 void AppListView::Private::rebuild()
 {
+    resetFlash();
     pressedRowKey.clear();
     QToolTip::hideText();
     buildSections();
@@ -1140,16 +1197,20 @@ void AppListView::Private::paintEmptyGroup(QPainter &p, const Theme::Colors &c, 
 void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, const Section &s, const Row &row, const QRectF &r)
 {
     Q_UNUSED(s);
-    const bool selected = (selectedKey == row.key);
     const bool hovered = (hoverRowKey == row.key);
+    const bool flashing = (flashRowKey == row.key && flashOpacity > 0.001);
 
     p.save();
-    if (selected) {
-        // Only the selected row gets a background rectangle.
+    if (flashing) {
+        // Transient click/keyboard feedback only; normal state has no selection rectangle.
         p.setPen(Qt::NoPen);
-        p.setBrush(hovered ? c.selectBgHover : c.selectBg);
+        QColor fill = hovered ? c.selectBgHover : c.selectBg;
+        fill.setAlpha(qRound(255.0 * flashOpacity));
+        p.setBrush(fill);
         p.drawRect(r);
-        p.setBrush(c.selectBar);
+        QColor bar = c.selectBar;
+        bar.setAlpha(qRound(255.0 * flashOpacity));
+        p.setBrush(bar);
         p.drawRect(QRectF(r.left(), r.center().y() - 12.0, 3.0, 24.0));
     }
 
@@ -1180,7 +1241,7 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
                              ? row.app.category
                              : QStringLiteral("文件夹  ·  资源管理器打开");
     p.setFont(metaFont);
-    p.setPen(selected ? c.text2 : c.text3);
+    p.setPen(c.text3);
     p.drawText(QRectF(textX, r.top() + metaOffset, textW, metaH), Qt::AlignLeft | Qt::AlignVCenter,
                elideText(mfm, meta, textW));
 
@@ -1188,7 +1249,7 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
         const QRectF arrow = row.arrowRect.translated(0, -scroll);
         drawIcon(p, IconId::ArrowUpRight,
                  QRectF(arrow.center().x() - 7.0, arrow.center().y() - 7.0, 14.0, 14.0),
-                 selected ? c.accentStrong : c.text3, 1.8, false);
+                 c.text3, 1.8, false);
     }
     p.restore();
 }
@@ -1196,14 +1257,14 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
 void AppListView::Private::paintGridRow(QPainter &p, const Theme::Colors &c, const Section &s, const Row &row, const QRectF &r)
 {
     Q_UNUSED(s);
-    const bool selected = (selectedKey == row.key);
-    const bool hovered = (hoverRowKey == row.key);
+    const bool flashing = (flashRowKey == row.key && flashOpacity > 0.001);
 
     p.save();
-    if (selected) {
-        // Selection rectangle only; unselected/hovered icons sit directly on the surface.
+    if (flashing) {
+        QColor fill = c.selectBg;
+        fill.setAlpha(qRound(255.0 * flashOpacity));
         p.setPen(Qt::NoPen);
-        p.setBrush(hovered ? c.selectBgHover : c.selectBg);
+        p.setBrush(fill);
         p.drawRect(r);
     }
 
@@ -1542,6 +1603,7 @@ int AppListView::visibleRowCount() const
 
 void AppListView::clearDoubleClickState()
 {
+    d->resetFlash();
     d->pressedRowKey.clear();
     d->headerPressSection = -1;
     d->headerDragging = false;
@@ -1611,6 +1673,7 @@ void AppListView::mouseMoveEvent(QMouseEvent *event)
 void AppListView::mousePressEvent(QMouseEvent *event)
 {
     d->pressedRowKey.clear();
+    d->resetFlash();
     if (event->button() != Qt::LeftButton) {
         QWidget::mousePressEvent(event);
         return;
@@ -1669,6 +1732,7 @@ void AppListView::mousePressEvent(QMouseEvent *event)
     if (!row) return;
     d->selectKey(row->key);
     d->pressedRowKey = row->key;
+    d->beginPressFlash(row->key);
 }
 
 void AppListView::mouseReleaseEvent(QMouseEvent *event)
@@ -1714,6 +1778,7 @@ void AppListView::mouseReleaseEvent(QMouseEvent *event)
         update();
         return;
     }
+    d->fadeFlash();
     QWidget::mouseReleaseEvent(event);
 }
 
@@ -1736,6 +1801,7 @@ void AppListView::mouseDoubleClickEvent(QMouseEvent *event)
     Private::Row *row = d->rowAt(wt);
     if (!row || pressedKey.isEmpty() || row->key != pressedKey) return;
     d->selectKey(row->key);
+    d->pulseFlash(row->key);
     Private::Row copy = *row;
     d->activateRow(copy);
 }
@@ -1762,6 +1828,7 @@ void AppListView::leaveEvent(QEvent *event)
     d->hoverEmptyBtnSection = -1;
     d->hoverEmptyAction = false;
     d->hoverThumb = false;
+    d->fadeFlash();
     setCursor(Qt::ArrowCursor);
     update();
 }
@@ -1870,6 +1937,7 @@ void AppListView::keyPressEvent(QKeyEvent *event)
     case Qt::Key_Enter: {
         const Private::Row *row = d->rowByKey(d->selectedKey);
         if (row) {
+            d->pulseFlash(row->key);
             Private::Row copy = *row;
             d->activateRow(copy);
         }
@@ -1898,6 +1966,7 @@ void AppListView::keyPressEvent(QKeyEvent *event)
     const QString key = d->orderedKeys[next];
     d->selectedKey = key;
     d->ensureVisibleKey(key);
+    d->pulseFlash(key);
     d->updateHover(QPointF(-1, -1));
     d->hoverRowKey.clear();
     d->hoverSection = -1;

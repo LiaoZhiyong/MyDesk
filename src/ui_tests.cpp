@@ -1216,6 +1216,63 @@ int main(int argc, char *argv[])
         view.hide();
     }
 
+    // 5d5. Highlight is a transient click flash, not a persistent selected background.
+    {
+        Theme::setFontPreferences(QString(), 12);
+        AppState state;
+        Group g;
+        g.id = QStringLiteral("g-flash");
+        g.name = QStringLiteral("Flash");
+        g.path = QDir::tempPath();
+        g.exists = true;
+        g.expanded = true;
+        g.viewMode = ViewMode::List;
+        for (int i = 0; i < 4; ++i) {
+            AppEntry a;
+            a.id = QStringLiteral("flash-app%1").arg(i);
+            a.name = a.id;
+            a.filePath = QDir::tempPath() + QStringLiteral("/flash%1.exe").arg(i);
+            g.apps.append(a);
+        }
+        state.groups.append(g);
+        AppListView view(&state);
+        view.resize(380, 300);
+        view.show();
+        QTest::qWait(30);
+
+        auto bgDiffAt = [&](qreal ax, qreal ay, qreal bx, qreal by) {
+            const QImage img = view.grab().toImage();
+            const qreal dpr = view.devicePixelRatioF();
+            const QColor a(img.pixel(qRound(ax * dpr), qRound(ay * dpr)));
+            const QColor b(img.pixel(qRound(bx * dpr), qRound(by * dpr)));
+            return qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue());
+        };
+        // List row rect starts at x=5; sample x=6 (inside highlight rect) vs x=3 (outside).
+        check(bgDiffAt(6, 56, 3, 56) < 4, QStringLiteral("click-flash: idle list has no persistent selected background"));
+        QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        QTest::qWait(20);
+        check(bgDiffAt(6, 56, 3, 56) > 20, QStringLiteral("click-flash: pressing a list row lights the highlight"));
+        QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        check(bgDiffAt(6, 56, 3, 56) > 20, QStringLiteral("click-flash: highlight is still fading right after release"));
+        const QString internalKey = view.selectedKey();
+        QTest::qWait(450);
+        check(bgDiffAt(6, 56, 3, 56) < 4 && view.selectedKey() == internalKey && !internalKey.isEmpty(),
+              QStringLiteral("click-flash: fades back to body background while keeping internal keyboard key"));
+
+        // Grid cell 0 starts at x=8; sample x=10 (left of icon) vs x=6 (outside cell rect).
+        state.groups[0].viewMode = ViewMode::Grid;
+        view.reload();
+        QTest::qWait(30);
+        check(bgDiffAt(10, 60, 6, 60) < 4, QStringLiteral("click-flash: idle grid has no persistent selected background"));
+        QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, QPoint(60, 70));
+        QTest::qWait(20);
+        check(bgDiffAt(10, 60, 6, 60) > 20, QStringLiteral("click-flash: pressing a grid cell lights the highlight"));
+        QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, QPoint(60, 70));
+        QTest::qWait(450);
+        check(bgDiffAt(10, 60, 6, 60) < 4, QStringLiteral("click-flash: grid highlight fades away after release"));
+        view.hide();
+    }
+
     // 5e. MainWindow overlay background lock, focus restoration, search sync and click pass-through.
     {
         QTemporaryDir tmp;
