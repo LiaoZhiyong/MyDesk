@@ -46,7 +46,8 @@ QString elideText(const QFontMetrics &fm, const QString &text, qreal width)
 
 // Grid captions wrap into at most two top-aligned, horizontally centered lines: wrap when
 // a single line is not wide enough and only elide on the second line when text still overflows.
-void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect, const QString &text)
+void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect,
+                     const QString &text, const QColor &color)
 {
     if (rect.width() <= 0.0 || text.isEmpty()) return;
     p.setFont(font);
@@ -87,8 +88,11 @@ void drawTwoLineLabel(QPainter &p, const QFont &font, const QRectF &rect, const 
     for (int i = 0; i < qMin(2, lines.size()); ++i) {
         const QString raw = text.mid(lines[i].first, lines[i].second);
         const QString shown = fitLine(raw, i == 1 && overflow);
-        p.drawText(QRectF(rect.left(), top + i * lineH, rect.width(), lineH),
-                   Qt::AlignHCenter | Qt::AlignTop, shown);
+        const QRectF lineRect(rect.left(), top + i * lineH, rect.width(), lineH);
+        p.setPen(QColor(0, 0, 0, 55));
+        p.drawText(lineRect.translated(0.0, 1.0), Qt::AlignHCenter | Qt::AlignTop, shown);
+        p.setPen(color);
+        p.drawText(lineRect, Qt::AlignHCenter | Qt::AlignTop, shown);
     }
 }
 
@@ -996,15 +1000,18 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
     const qreal textRight = (row.kind == RowKind::Folder) ? (r.right() - 8.0 - 28.0 - 6.0) : (r.right() - 10.0);
     const qreal textW = qMax<qreal>(20.0, textRight - textX);
 
-    const QFont nameFont = Theme::font(13, QFont::DemiBold);
+    const QFont nameFont = Theme::font(12, QFont::Normal);
     const QFont metaFont = Theme::font(12, QFont::Normal);
     const QFontMetrics nfm(nameFont);
     const QFontMetrics mfm(metaFont);
 
+    const QRectF nameRect(textX, r.top() + 5.0, textW, 20.0);
+    const QString shownName = elideText(nfm, row.kind == RowKind::App ? row.app.name : row.dir.name, textW);
     p.setFont(nameFont);
+    p.setPen(QColor(0, 0, 0, 55));
+    p.drawText(nameRect.translated(0.0, 1.0), Qt::AlignLeft | Qt::AlignVCenter, shownName);
     p.setPen(c.text);
-    p.drawText(QRectF(textX, r.top() + 5.0, textW, 20.0), Qt::AlignLeft | Qt::AlignVCenter,
-               elideText(nfm, row.kind == RowKind::App ? row.app.name : row.dir.name, textW));
+    p.drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter, shownName);
 
     const QString meta = (row.kind == RowKind::App)
                              ? row.app.category
@@ -1047,7 +1054,7 @@ void AppListView::Private::paintGridRow(QPainter &p, const Theme::Colors &c, con
     const qreal nameW = r.width() - 4.0;
     p.setPen(c.text);
     drawTwoLineLabel(p, nameFont, QRectF(r.x() + 2.0, r.y() + 58.0, nameW, 38.0),
-                     row.kind == RowKind::App ? row.app.name : row.dir.name);
+                     row.kind == RowKind::App ? row.app.name : row.dir.name, c.text);
     p.restore();
 }
 
