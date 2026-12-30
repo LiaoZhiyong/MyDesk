@@ -850,9 +850,8 @@ bool removeGroup(AppState &state, const QString &groupId)
     return false;
 }
 
-bool launchEntry(const AppEntry &entry, QString *error, quint32 *processId)
+bool launchEntry(const AppEntry &entry, QString *error)
 {
-    if (processId) *processId = 0;
     QString file = entry.filePath;
     bool usedTarget = false;
     if (!QFileInfo::exists(file) && !entry.target.isEmpty() && QFileInfo::exists(entry.target)) {
@@ -876,23 +875,16 @@ bool launchEntry(const AppEntry &entry, QString *error, quint32 *processId)
         workDir = QFileInfo(file).absolutePath();
     const QString nativeWorkDir = QDir::toNativeSeparators(workDir);
 
-    SHELLEXECUTEINFOW sei{};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = L"open";
-    sei.lpFile = reinterpret_cast<LPCWSTR>(nativeFile.utf16());
-    sei.lpParameters = params.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(params.utf16());
-    sei.lpDirectory = nativeWorkDir.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(nativeWorkDir.utf16());
-    sei.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei) || reinterpret_cast<INT_PTR>(sei.hInstApp) <= 32) {
-        if (sei.hProcess) CloseHandle(sei.hProcess);
-        if (error) *error = shellErrorText(QStringLiteral("系统无法启动该应用"),
-                                          reinterpret_cast<INT_PTR>(sei.hInstApp));
+    const HINSTANCE result = ShellExecuteW(
+        nullptr, L"open",
+        reinterpret_cast<LPCWSTR>(nativeFile.utf16()),
+        params.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(params.utf16()),
+        nativeWorkDir.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(nativeWorkDir.utf16()),
+        SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) {
+        if (error) *error = shellErrorText(QStringLiteral("系统无法启动该应用"), reinterpret_cast<INT_PTR>(result));
         return false;
     }
-    if (processId && sei.hProcess)
-        *processId = static_cast<quint32>(GetProcessId(sei.hProcess));
-    if (sei.hProcess) CloseHandle(sei.hProcess);
     return true;
 }
 

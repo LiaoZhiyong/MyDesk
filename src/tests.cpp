@@ -474,9 +474,7 @@ int main(int argc, char *argv[])
         exitEntry.filePath = QStringLiteral("cmd.exe");
         exitEntry.arguments = QStringLiteral("/c exit");
         QString error;
-        quint32 launchedPid = 0;
-        check(Backend::launchEntry(exitEntry, &error, &launchedPid) && launchedPid != 0,
-              QStringLiteral("ShellExecuteExW launches cmd /c exit and returns PID"));
+        check(Backend::launchEntry(exitEntry, &error), QStringLiteral("ShellExecuteW launches cmd /c exit"));
 
         // Fallback from missing filePath to entry.target passes arguments and uses target dir as CWD.
         const QString scriptDir = QDir(tempDir).filePath(QStringLiteral("launch-target-dir"));

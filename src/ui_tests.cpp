@@ -1087,15 +1087,15 @@ int main(int argc, char *argv[])
         view.clearDoubleClickState();
         QTest::qWait(240);
         QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
-        QTest::qWait(110);
+        QTest::qWait(60);
         QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
         check(activated == 2, QStringLiteral("dblclick-interval: two clicks within 200ms launch"));
 
         view.stopLaunchingApp(QStringLiteral("app0"));
         view.clearDoubleClickState();
-        QTest::qWait(240);
+        QTest::qWait(260);
         QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
-        QTest::qWait(240);
+        QTest::qWait(300);
         QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
         check(activated == 2, QStringLiteral("dblclick-interval: second click after 200ms does not launch"));
         view.hide();
