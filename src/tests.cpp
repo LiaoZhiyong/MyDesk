@@ -582,7 +582,7 @@ int main(int argc, char *argv[])
 
     // --- 5d. Version comparison and GitHub release parsing ----------------
     {
-        check(QStringLiteral(MYDESK_VERSION) == QStringLiteral("1.0.1"), QStringLiteral("build version is 1.0.1"));
+        check(QStringLiteral(MYDESK_VERSION) == QStringLiteral("1.0.2"), QStringLiteral("build version is 1.0.2"));
         check(UpdateManager::compareVersions(QStringLiteral("v1.2.0"), QStringLiteral("1.1.9")) > 0,
               QStringLiteral("v1.2.0 is newer than 1.1.9"));
         check(UpdateManager::compareVersions(QStringLiteral("1.0.0"), QStringLiteral("v1.0")) == 0,

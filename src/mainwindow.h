@@ -197,5 +197,6 @@ private:
     QPoint m_dragGrabOffset;
     QPoint m_dragLastPos;
     int m_dragDesiredTop = 0;
+    int m_dragScreenTop = 0;
     QRect m_dragAvail;
 };

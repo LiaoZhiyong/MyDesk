@@ -1515,6 +1515,7 @@ void MainWindow::moveWindowDrag(const QPoint &globalCursor)
 
     m_dragLastPos = desired;
     m_dragDesiredTop = desired.y();
+    m_dragScreenTop = screen ? screen->geometry().top() : avail.top();
     m_dragAvail = avail;
 }
 
@@ -1540,7 +1541,12 @@ void MainWindow::endWindowDrag()
     if (pos.x() <= avail.left() + kSnapDistance) pos.setX(avail.left());
     else if (pos.x() >= maxX - kSnapDistance) pos.setX(maxX);
 
-    if (m_dragDesiredTop <= avail.top() + kSnapDistance) {
+    // Windows clamps the cursor to physical screen bounds, so pushing upward stops the
+    // cursor at the monitor's top row (screenTop). Trigger top dock auto-hide only when the
+    // cursor is pressed against that very top row and the window top is pushed out of view;
+    // hovering near the edge inside the screen never docks.
+    const int cursorY = m_dragDesiredTop + m_dragGrabOffset.y();
+    if (cursorY <= m_dragScreenTop && m_dragDesiredTop < m_dragScreenTop) {
         m_dockState = DockState::Top;
         m_dockAvail = avail;
         m_dockX = qBound(avail.left(), pos.x(), maxX);

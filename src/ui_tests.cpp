@@ -701,8 +701,8 @@ int main(int argc, char *argv[])
                   QStringLiteral("settings: launch-at-login checkbox starts unchecked for isolated Run key"));
             check(overlay->launchModeCombo() && overlay->launchModeCombo()->currentIndex() == 0,
                   QStringLiteral("settings: launch mode defaults to double click"));
-            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.1")),
-                  QStringLiteral("settings: current version label shows 1.0.1"));
+            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.2")),
+                  QStringLiteral("settings: current version label shows 1.0.2"));
             check(overlay->autoCheckUpdateCheck() && overlay->autoCheckUpdateCheck()->isChecked()
                       && overlay->checkUpdateButton() && overlay->upgradeButton()
                       && !overlay->upgradeButton()->isVisible(),
@@ -916,12 +916,22 @@ int main(int argc, char *argv[])
               QStringLiteral("dock: release near left edge snaps flush left"));
         check(leftPos.y() != avail.top(), QStringLiteral("dock: left snap does not trigger top docking"));
 
-        // Drag to the top edge: snaps to the top and collapses, leaving only a trigger strip.
+        // Merely approaching / touching the top edge while cursor stays inside must NOT dock.
         w.devWindowDragStart(leftPos + grabOffset);
         w.devWindowDragMove(QPoint(leftPos.x() + grabOffset.x(), avail.top() + 2));
         w.devWindowDragEnd();
+        QTest::qWait(60);
+        check(!w.devWindowDocked() && w.devWindowTopLeft().y() == avail.top(),
+              QStringLiteral("dock: dragging inside near top edge snaps flush without auto-hide"));
+
+        // Pressing cursor against the physical top row (the max upward position Windows
+        // allows) docks and collapses to the trigger strip.
+        const QPoint flushPos = w.devWindowTopLeft();
+        w.devWindowDragStart(flushPos + grabOffset);
+        w.devWindowDragMove(QPoint(flushPos.x() + grabOffset.x(), avail.top()));
+        w.devWindowDragEnd();
         QTest::qWait(320);
-        check(w.devWindowDocked(), QStringLiteral("dock: release at top edge docks top"));
+        check(w.devWindowDocked(), QStringLiteral("dock: pushing cursor to physical top edge docks top"));
         check(w.devWindowDockCollapsed(), QStringLiteral("dock: top-docked window starts collapsed"));
         const QPoint hiddenPos = w.devWindowTopLeft();
         check(hiddenPos.x() == avail.left() && hiddenPos.y() + w.height() == avail.top() + 2,
