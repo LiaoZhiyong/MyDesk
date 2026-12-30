@@ -456,8 +456,8 @@ void MainWindow::restoreWindowPlacement()
     if (!m_rememberWindowPlacement || !m_state.placement.valid) return;
     const WindowPlacement &p = m_state.placement;
 
-    QScreen *target = QGuiApplication::screenAt(QPoint(p.x, p.y));
-    if (!target && !p.screenName.isEmpty()) {
+    QScreen *target = nullptr;
+    if (!p.screenName.isEmpty()) {
         for (QScreen *candidate : QGuiApplication::screens()) {
             if (candidate->name() == p.screenName) { target = candidate; break; }
         }
@@ -468,14 +468,20 @@ void MainWindow::restoreWindowPlacement()
     const QRect full = target ? target->geometry() : avail;
     const int maxW = qMax(kMinWindowWidth, full.width());
     const int maxH = qMax(kMinWindowHeight, qMax(avail.height(), full.height()));
-    m_desiredWidth = qBound(kMinWindowWidth, p.width, maxW);
-    m_desiredHeight = qBound(kMinWindowHeight, p.height, maxH);
+    // Ratios are relative to Qt logical availableGeometry (already DPI-scaled), so they adapt
+    // cleanly to both resolution changes and different display scaling factors.
+    m_desiredWidth = qBound(kMinWindowWidth, qRound(p.widthRatio * avail.width()), maxW);
+    m_desiredHeight = qBound(kMinWindowHeight, qRound(p.heightRatio * avail.height()), maxH);
     resize(m_desiredWidth, m_desiredHeight);
+
+    const int centerX = avail.left() + qRound(p.centerXRatio * avail.width());
+    const int restoredX = centerX - m_desiredWidth / 2;
+    const int restoredY = avail.top() + qRound(p.centerYRatio * avail.height()) - m_desiredHeight / 2;
 
     if (p.dockedTop) {
         m_dockState = DockState::Top;
         m_dockAvail = avail;
-        m_dockX = qBound(avail.left(), p.x, qMax(avail.left(), avail.right() + 1 - m_desiredWidth));
+        m_dockX = qBound(avail.left(), restoredX, qMax(avail.left(), avail.right() + 1 - m_desiredWidth));
         m_dockCollapsed = p.dockedCollapsed;
         m_dockArmed = false;
         m_dockAnimating = false;
@@ -488,15 +494,14 @@ void MainWindow::restoreWindowPlacement()
     m_dockState = DockState::None;
     m_dockCollapsed = false;
     if (m_titleBar) m_titleBar->setDockCollapsed(false);
-    m_targetPos = clampToWorkArea(QPoint(p.x, p.y), avail);
+    m_targetPos = clampToWorkArea(QPoint(restoredX, restoredY), avail);
 }
 
 void MainWindow::captureWindowPlacement()
 {
     WindowPlacement p;
-    p.valid = true;
-    p.width = qMax(kMinWindowWidth, width());
-    p.height = qMax(kMinWindowHeight, height());
+    int w = qMax(kMinWindowWidth, width());
+    int h = qMax(kMinWindowHeight, height());
     p.dockedTop = (m_dockState == DockState::Top);
     p.dockedCollapsed = p.dockedTop && m_dockCollapsed;
 
@@ -507,19 +512,29 @@ void MainWindow::captureWindowPlacement()
     if (isMaximized()) {
         const QRect normal = normalGeometry();
         if (normal.width() >= kMinWindowWidth && normal.height() >= kMinWindowHeight) {
-            p.width = normal.width();
-            p.height = normal.height();
+            w = normal.width();
+            h = normal.height();
             topLeft = normal.topLeft();
         }
     }
-    p.x = topLeft.x();
-    p.y = topLeft.y();
 
     QScreen *sc = nullptr;
     if (p.dockedTop && m_dockAvail.isValid()) sc = QGuiApplication::screenAt(m_dockAvail.center());
     if (!sc) sc = QGuiApplication::screenAt(topLeft);
     if (!sc) sc = screen();
     if (sc) p.screenName = sc->name();
+
+    const QRect avail = sc ? sc->availableGeometry() : QRect();
+    p.valid = (avail.width() > 0 && avail.height() > 0);
+    if (p.valid) {
+        const int anchorX = p.dockedTop ? m_dockX : topLeft.x();
+        const double centerX = anchorX + w / 2.0;
+        const double centerY = topLeft.y() + h / 2.0;
+        p.centerXRatio = qBound(-0.25, (centerX - avail.left()) / avail.width(), 1.25);
+        p.centerYRatio = qBound(-0.25, (centerY - avail.top()) / avail.height(), 1.25);
+        p.widthRatio = qBound(0.05, double(w) / avail.width(), 2.0);
+        p.heightRatio = qBound(0.05, double(h) / avail.height(), 2.0);
+    }
 
     m_state.placement = p;
 }

@@ -430,35 +430,38 @@ int main(int argc, char *argv[])
         AppState state;
         state.configPath = cfgPath;
         state.placement.valid = true;
-        state.placement.x = -1420;
-        state.placement.y = 315;
-        state.placement.width = 448;
-        state.placement.height = 690;
         state.placement.dockedTop = true;
         state.placement.dockedCollapsed = true;
         state.placement.screenName = QStringLiteral("DISPLAY-TEST");
+        state.placement.centerXRatio = 0.42;
+        state.placement.centerYRatio = 0.61;
+        state.placement.widthRatio = 0.18;
+        state.placement.heightRatio = 0.75;
         check(Backend::saveConfig(state, &error), QStringLiteral("placement config saves"));
 
         AppState loaded;
         loaded.configPath = cfgPath;
         check(Backend::loadConfig(loaded, &error) == Backend::LoadResult::Loaded,
               QStringLiteral("placement config reloads"));
-        check(loaded.placement.valid && loaded.placement.x == -1420 && loaded.placement.y == 315 &&
-                  loaded.placement.width == 448 && loaded.placement.height == 690 &&
+        check(loaded.placement.valid &&
                   loaded.placement.dockedTop && loaded.placement.dockedCollapsed &&
-                  loaded.placement.screenName == QStringLiteral("DISPLAY-TEST"),
-              QStringLiteral("window placement fields round-trip exactly"));
+                  loaded.placement.screenName == QStringLiteral("DISPLAY-TEST") &&
+                  qAbs(loaded.placement.centerXRatio - 0.42) < 1e-6 &&
+                  qAbs(loaded.placement.centerYRatio - 0.61) < 1e-6 &&
+                  qAbs(loaded.placement.widthRatio - 0.18) < 1e-6 &&
+                  qAbs(loaded.placement.heightRatio - 0.75) < 1e-6,
+              QStringLiteral("window placement relative ratios round-trip exactly"));
 
-        // dockedCollapsed is meaningless without dockedTop.
+        // Legacy pixel-only placement without ratios is ignored; dockedCollapsed needs dockedTop.
         {
             QFile f(cfgPath);
             f.open(QIODevice::WriteOnly | QIODevice::Truncate);
-            f.write("{\"window\":{\"width\":0,\"height\":600,\"dockedTop\":false,\"dockedCollapsed\":true}}");
+            f.write("{\"window\":{\"x\":10,\"y\":20,\"width\":400,\"height\":600,\"dockedTop\":false,\"dockedCollapsed\":true}}");
         }
         AppState badSize;
         badSize.configPath = cfgPath;
         check(Backend::loadConfig(badSize) == Backend::LoadResult::Loaded && !badSize.placement.valid,
-              QStringLiteral("invalid window dimensions are not treated as a valid placement"));
+              QStringLiteral("pixel-only placement without ratios is not treated as valid"));
         check(!badSize.placement.dockedCollapsed,
               QStringLiteral("dockedCollapsed stays false when dockedTop is false"));
 

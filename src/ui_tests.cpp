@@ -1554,9 +1554,13 @@ int main(int argc, char *argv[])
             // Debounced move persistence should write within ~600ms without closing.
             QTest::qWait(850);
             const QJsonObject win = readRoot().value(QStringLiteral("window")).toObject();
-            check(!win.isEmpty() && qAbs(win.value(QStringLiteral("x")).toInt() - targetPos.x()) <= 2 &&
-                      qAbs(win.value(QStringLiteral("y")).toInt() - targetPos.y()) <= 2,
-                  QStringLiteral("placement: move position saved by debounce timer"));
+            const double expectedCX = (w.devWindowTopLeft().x() + w.width() / 2.0 - avail.left()) / avail.width();
+            const double expectedCY = (w.devWindowTopLeft().y() + w.height() / 2.0 - avail.top()) / avail.height();
+            check(!win.contains(QStringLiteral("x")) && !win.contains(QStringLiteral("width")) &&
+                      win.contains(QStringLiteral("centerXRatio")) &&
+                      qAbs(win.value(QStringLiteral("centerXRatio")).toDouble() - expectedCX) < 0.01 &&
+                      qAbs(win.value(QStringLiteral("centerYRatio")).toDouble() - expectedCY) < 0.01,
+                  QStringLiteral("placement: move position saved by debounce timer as ratios only"));
             const QSize beforeSize = w.size();
             w.resize(beforeSize.width() + 16, beforeSize.height() + 12);
             w.flushWindowState();
@@ -1586,18 +1590,20 @@ int main(int argc, char *argv[])
             qApp->setQuitOnLastWindowClosed(false);
             QTest::qWait(30);
             const QJsonObject win = readRoot().value(QStringLiteral("window")).toObject();
-            check(qAbs(win.value(QStringLiteral("x")).toInt() - closePos.x()) <= 3 &&
-                      qAbs(win.value(QStringLiteral("y")).toInt() - closePos.y()) <= 3,
-                  QStringLiteral("placement: closing immediately flushes latest position"));
+            const double closeCX = (closePos.x() + savedW / 2.0 - avail.left()) / avail.width();
+            const double closeCY = (closePos.y() + savedH / 2.0 - avail.top()) / avail.height();
+            check(qAbs(win.value(QStringLiteral("centerXRatio")).toDouble() - closeCX) < 0.01 &&
+                      qAbs(win.value(QStringLiteral("centerYRatio")).toDouble() - closeCY) < 0.01,
+                  QStringLiteral("placement: closing immediately flushes latest center ratios"));
         }
 
         // Off-screen / unplugged monitor coordinates fall back into a visible work area.
         {
             QJsonObject wobj;
-            wobj.insert(QStringLiteral("x"), 999999);
-            wobj.insert(QStringLiteral("y"), -999999);
-            wobj.insert(QStringLiteral("width"), 400);
-            wobj.insert(QStringLiteral("height"), 560);
+            wobj.insert(QStringLiteral("centerXRatio"), 1.3);
+            wobj.insert(QStringLiteral("centerYRatio"), -0.3);
+            wobj.insert(QStringLiteral("widthRatio"), 0.2);
+            wobj.insert(QStringLiteral("heightRatio"), 0.5);
             wobj.insert(QStringLiteral("dockedTop"), false);
             wobj.insert(QStringLiteral("screenName"), QStringLiteral("missing-monitor-xyz"));
             QJsonObject root = base; root.insert(QStringLiteral("window"), wobj);
@@ -1610,13 +1616,36 @@ int main(int argc, char *argv[])
             w.hide();
         }
 
+        // Relative work-area ratios restore size and center point (adapts to resolution / DPI changes).
+        {
+            QJsonObject wobj;
+            wobj.insert(QStringLiteral("centerXRatio"), 0.5);
+            wobj.insert(QStringLiteral("centerYRatio"), 0.4);
+            wobj.insert(QStringLiteral("widthRatio"), 0.25);
+            wobj.insert(QStringLiteral("heightRatio"), 0.6);
+            QJsonObject root = base; root.insert(QStringLiteral("window"), wobj);
+            writeRoot(root);
+            MainWindow w(configPath, false);
+            w.devSetDockPollingEnabled(false);
+            w.show(); QTest::qWait(100);
+            const int expectedW = qBound(w.minimumWidth(), qRound(avail.width() * 0.25), qMax(avail.width(), w.minimumWidth()));
+            const int expectedH = qBound(w.minimumHeight(), qRound(avail.height() * 0.6), qMax(avail.height(), w.minimumHeight()));
+            const QPoint center = w.devWindowTopLeft() + QPoint(w.width() / 2, w.height() / 2);
+            const QPoint expectedCenter(avail.left() + qRound(avail.width() * 0.5),
+                                        avail.top() + qRound(avail.height() * 0.4));
+            check(w.width() == expectedW && w.height() == expectedH &&
+                      qAbs(center.x() - expectedCenter.x()) <= 2 && qAbs(center.y() - expectedCenter.y()) <= 2,
+                  QStringLiteral("placement: relative width/height ratios and center anchor restore"));
+            w.hide();
+        }
+
         // Top dock with collapsed 4px strip and revealed dock states both restore.
         for (int collapsed = 1; collapsed >= 0; --collapsed) {
             QJsonObject wobj;
-            wobj.insert(QStringLiteral("x"), avail.left() + 90);
-            wobj.insert(QStringLiteral("y"), avail.top() + 300);
-            wobj.insert(QStringLiteral("width"), 390);
-            wobj.insert(QStringLiteral("height"), 560);
+            wobj.insert(QStringLiteral("centerXRatio"), (90.0 + 195.0) / avail.width());
+            wobj.insert(QStringLiteral("centerYRatio"), (300.0 + 280.0) / avail.height());
+            wobj.insert(QStringLiteral("widthRatio"), 390.0 / avail.width());
+            wobj.insert(QStringLiteral("heightRatio"), 560.0 / avail.height());
             wobj.insert(QStringLiteral("dockedTop"), true);
             wobj.insert(QStringLiteral("dockedCollapsed"), collapsed != 0);
             wobj.insert(QStringLiteral("screenName"), sc->name());
@@ -1629,7 +1658,7 @@ int main(int argc, char *argv[])
             const int expectedY = collapsed ? (avail.top() - w.height() + 4) : avail.top();
             const bool topmostNow = (GetWindowLongPtr(reinterpret_cast<HWND>(w.winId()), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
             check(w.devWindowDocked() && w.devWindowDockCollapsed() == (collapsed != 0) &&
-                      pos.y() == expectedY && topmostNow,
+                      pos.y() == expectedY && qAbs(pos.x() - (avail.left() + 90)) <= 3 && topmostNow,
                   QString(collapsed ? QStringLiteral("placement: collapsed top dock and 4px strip restore")
                                     : QStringLiteral("placement: revealed top dock state restores")) +
                       QStringLiteral(" [docked=%1 collapsed=%2 posY=%3 expectedY=%4 height=%5 topmost=%6]")

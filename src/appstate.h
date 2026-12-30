@@ -42,10 +42,10 @@ struct Group {
 
 struct WindowPlacement {
     bool valid = false;
-    int x = 0;              // Qt logical global coordinates
-    int y = 0;
-    int width = 380;
-    int height = 820;
+    double centerXRatio = 0.5;      // window center X within availableGeometry (0..1, Qt logical DIPs)
+    double centerYRatio = 0.5;      // window center Y within availableGeometry (0..1)
+    double widthRatio = 0.0;        // width / availableGeometry.width()
+    double heightRatio = 0.0;       // height / availableGeometry.height()
     bool dockedTop = false;          // top-edge auto-hide docking state
     bool dockedCollapsed = false;    // collapsed to the 4px trigger strip vs revealed
     QString screenName;

@@ -667,14 +667,17 @@ LoadResult loadConfig(AppState &state, QString *error)
     if (windowValue.isObject()) {
         const QJsonObject win = windowValue.toObject();
         WindowPlacement p;
-        p.width = win.value(QStringLiteral("width")).toInt(0);
-        p.height = win.value(QStringLiteral("height")).toInt(0);
-        p.x = win.value(QStringLiteral("x")).toInt(0);
-        p.y = win.value(QStringLiteral("y")).toInt(0);
         p.dockedTop = win.value(QStringLiteral("dockedTop")).toBool(false);
         p.dockedCollapsed = p.dockedTop && win.value(QStringLiteral("dockedCollapsed")).toBool(false);
         p.screenName = win.value(QStringLiteral("screenName")).toString();
-        p.valid = (p.width >= 100 && p.height >= 100);
+        p.centerXRatio = win.value(QStringLiteral("centerXRatio")).toDouble(0.5);
+        p.centerYRatio = win.value(QStringLiteral("centerYRatio")).toDouble(0.5);
+        p.widthRatio = win.value(QStringLiteral("widthRatio")).toDouble(0.0);
+        p.heightRatio = win.value(QStringLiteral("heightRatio")).toDouble(0.0);
+        p.valid = p.widthRatio >= 0.05 && p.widthRatio <= 2.0 &&
+                  p.heightRatio >= 0.05 && p.heightRatio <= 2.0 &&
+                  p.centerXRatio >= -0.5 && p.centerXRatio <= 1.5 &&
+                  p.centerYRatio >= -0.5 && p.centerYRatio <= 1.5;
         next.placement = p;
     }
 
@@ -724,10 +727,10 @@ bool saveConfig(const AppState &state, QString *error)
     root.insert(QStringLiteral("fontSize"), qBound(10, state.fontSize, 20));
     if (state.placement.valid) {
         QJsonObject win;
-        win.insert(QStringLiteral("x"), state.placement.x);
-        win.insert(QStringLiteral("y"), state.placement.y);
-        win.insert(QStringLiteral("width"), state.placement.width);
-        win.insert(QStringLiteral("height"), state.placement.height);
+        win.insert(QStringLiteral("centerXRatio"), state.placement.centerXRatio);
+        win.insert(QStringLiteral("centerYRatio"), state.placement.centerYRatio);
+        win.insert(QStringLiteral("widthRatio"), state.placement.widthRatio);
+        win.insert(QStringLiteral("heightRatio"), state.placement.heightRatio);
         win.insert(QStringLiteral("dockedTop"), state.placement.dockedTop);
         win.insert(QStringLiteral("dockedCollapsed"), state.placement.dockedCollapsed);
         win.insert(QStringLiteral("screenName"), state.placement.screenName);
