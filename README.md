@@ -128,15 +128,50 @@ dist/
 
 目标机器需要 Microsoft Visual C++ 2015–2022 Redistributable (x64)（开发机已安装）。
 
-### 打包发布与在线升级
+### 打包发布与在线升级（完整操作手册）
 
-发布新版本时先递增 `CMakeLists.txt` 中的 `project(MyDesk VERSION ...)`，再执行：
+仓库约定：`origin` 为 `https://github.com/LiaoZhiyong/MyDesk.git`，默认分支为 **`master`**（远端另有一个历史遗留的 `main` 分支，不要往 `main` 推）。本机没有安装 `gh`，使用系统 `git`（Git Credential Manager 已缓存 GitHub 登录凭据）+ `curl` + GitHub REST API 完成发布。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1
-```
+1. **递增版本号并同步版本断言**
+   - 修改 `CMakeLists.txt` 的 `project(MyDesk VERSION X.Y.Z ...)`（exe 文件版本、设置页版本号、`--version` 都自动取自这里）。
+   - 同步修改 `src/tests.cpp` 中 `MYDESK_VERSION == "X.Y.Z"` 断言，以及 `src/ui_tests.cpp` 中 `versionLabel()` 包含 `"X.Y.Z"` 的断言，否则测试会因硬编码旧版本号失败。
+   - 提交源码后如需更新线上文档可随代码一起推送，默认分支保持 `master`。
 
-脚本会构建 Release，在 `build\release-stage\` 临时目录汇总 `dist\` 的 Qt 文件与最新 `MyDesk.exe`（自动剔除 `libEGL.dll` / `libGLESv2.dll`；本地 `dist\MyDesk.exe` 正在运行或被锁定时也不影响打包，可用 `-SkipDist` 完全不更新 `dist`），压缩生成完整包 `build\release-assets\MyDesk-windows-x64.zip` 和单 exe 小包 `build\release-assets\MyDesk-exe.zip`。全程保留未补丁 Qt DLL，不调用 `windeployqt`。随后提交并推送代码、推送 `vX.Y.Z` 标签，在 GitHub Releases 发布同标签的非草稿 Release 并**同时上传这两个 zip 附件**（不要只依赖 GitHub 自动生成的 Source code zip；在线升级优先匹配 `MyDesk-exe.zip`，首次手动安装下载完整包 `MyDesk-windows-x64.zip`）。
+2. **构建、测试、打包**
+   - 本机沙箱中 MSBuild 默认文件跟踪器可能报 `TRK0002`，构建需追加 `-- -p:TrackFileAccess=false`：
+     ```bash
+     cmake --build build --config Release -- -p:TrackFileAccess=false -m:2
+     PATH="/d/Qt/5.15.2/msvc2019_64/bin:$PATH" ctest --test-dir build -C Release --output-on-failure
+     ```
+   - 运行打包脚本（PowerShell）：
+     ```powershell
+     powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1 -SkipBuild -SkipDist
+     ```
+     - 不加 `-SkipBuild` 时脚本内部也会用 `-p:TrackFileAccess=false` 构建；`-SkipBuild` 用于刚手动构建完。
+     - 加 `-SkipDist` 时完全不改动本地 `dist\`（用户从 `dist\MyDesk.exe` 手动测试在线升级时务必加）。不加时会尝试同步 `dist\MyDesk.exe`，文件被占用也不报错。
+     - 脚本在 `build\release-stage\` 临时组包，自动剔除未使用的 ANGLE 库 `libEGL.dll` / `libGLESv2.dll`，保留未补丁 Qt DLL（**绝不要运行 `windeployqt`**），产出两个包：
+       - 完整包 `build\release-assets\MyDesk-windows-x64.zip`（约 8.89 MB，供首次手动安装及旧客户端回退）
+       - 单 exe 小包 `build\release-assets\MyDesk-exe.zip`（约 222 KB，只含 `MyDesk.exe`；在线升级优先下载它，只替换主程序不动 Qt DLL）
+
+3. **推送提交与标签**
+   - 先尝试普通 `git push`；若本机出现 `github.com` 连接超时/重置（DNS 污染到不可用 IP），且报 `Unsupported SSL backend 'openssl'`，原因是系统级 `http.sslbackend=openssl` 而本机 Git 只编译了 `schannel` 后端。使用下面的临时参数（不改全局配置；`20.27.177.113` 若失效，用 `curl -s -o /dev/null -w "%{http_code}" --connect-timeout 6 --resolve github.com:443:<候选IP> https://github.com` 测试返回 200 的其他 GitHub IP 替换）：
+     ```bash
+     export GCM_INTERACTIVE=always GIT_TERMINAL_PROMPT=0
+     git -c http.version=HTTP/1.1 -c http.sslBackend=schannel -c http.curloptResolve="github.com:443:20.27.177.113" push origin master
+     git tag -a vX.Y.Z -m "MyDesk vX.Y.Z"
+     git -c http.version=HTTP/1.1 -c http.sslBackend=schannel -c http.curloptResolve="github.com:443:20.27.177.113" push origin refs/tags/vX.Y.Z
+     ```
+
+4. **创建 GitHub Release 并同时上传两个附件**
+   - 调用 `POST https://api.github.com/repos/LiaoZhiyong/MyDesk/releases`（`api.github.com` 一般可直接连通）：`tag_name` 为 `"vX.Y.Z"`、`target_commitish` 为 `"master"`、`draft: false`、`prerelease: false`（在线升级请求的是 `/releases/latest`，只有非草稿、非预发布 Release 才会被返回）。
+   - 鉴权 token 从凭据管理器读取、不要打印到日志：在 Bash 中执行 `cred=$(printf "protocol=https\nhost=github.com\n\n" | GCM_INTERACTIVE=never git credential fill)`，提取 `username` / `password` 后用 `curl -u "$user:$pass"`。
+   - 附件上传必须用系统 `curl` POST 到 `https://uploads.github.com/repos/LiaoZhiyong/MyDesk/releases/<release_id>/assets?name=<文件名>`（带 `Content-Type: application/zip` 和 `--data-binary "@路径"`）。**不要用 Python `urllib` 上传**：Python OpenSSL 对 `uploads.github.com` 报过证书链校验失败；Python `urllib` 调 `api.github.com` 创建 Release 没问题。
+   - 两个附件名必须严格是 `MyDesk-exe.zip` 和 `MyDesk-windows-x64.zip`（客户端按名称匹配小包，再回退完整包）。GitHub 自动生成的 Source code zip 不在 `assets` 列表里，客户端不会误选，但也不要只靠它。
+   - 上传后用 `GET .../releases/latest` 验证：`tag_name` 为刚发布的标签、`draft=false`，两个附件 `state` 都是 `uploaded`，大小（`size`）与 `digest`（`sha256:...`）与本地包一致。替换同名旧附件时需先 DELETE 旧 asset id 再上传（删除到上传完成之间该附件短暂不存在，避免频繁覆盖）。
+
+5. **升级衔接注意**
+   - 旧客户端内置旧附件选择逻辑，只有运行包含新逻辑的客户端后，后续升级才会优先下载 `MyDesk-exe.zip`。
+   - 在线升级只覆盖包内文件、不删除目标目录旧文件，也不触碰 `%APPDATA%\MyDesk\config.json` 或 `--config` 指定的配置。若升级后未自动重启，查看 `%TEMP%\MyDesk-update.log`。
 
 ## 实测数据（本机 Release）
 
