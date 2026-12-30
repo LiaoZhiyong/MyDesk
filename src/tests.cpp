@@ -610,10 +610,23 @@ int main(int argc, char *argv[])
         check(release.assetName == QStringLiteral("MyDesk-windows-x64.zip")
                   && release.assetUrl == QStringLiteral("https://example/MyDesk-windows-x64.zip")
                   && release.assetSize == 123456,
-              QStringLiteral("preferred windows zip asset selected"));
+              QStringLiteral("full windows zip asset selected when no exe-only package"));
         check(release.sha256 == QStringLiteral("abcdef1234"), QStringLiteral("sha256 digest normalized"));
         check(release.apiAssetUrl == QStringLiteral("https://api.github.com/repos/LiaoZhiyong/MyDesk/releases/assets/969625810"),
               QStringLiteral("api asset download endpoint constructed from asset id"));
+
+        const QByteArray withExeJson = R"JSON({
+            "tag_name": "v1.2.4",
+            "assets": [
+                {"name": "MyDesk-windows-x64.zip", "id": 11, "size": 9000000, "browser_download_url": "https://example/full.zip"},
+                {"name": "MyDesk-exe.zip", "id": 12, "size": 210000, "browser_download_url": "https://example/exe.zip"}
+            ]
+        })JSON";
+        const auto smallRelease = UpdateManager::parseReleaseJson(withExeJson, &error);
+        check(smallRelease.valid && smallRelease.assetName == QStringLiteral("MyDesk-exe.zip")
+                  && smallRelease.assetSize == 210000
+                  && smallRelease.apiAssetUrl.endsWith(QStringLiteral("/assets/12")),
+              QStringLiteral("exe-only zip preferred over full package for online upgrade"));
 
         const auto invalid = UpdateManager::parseReleaseJson(QByteArray("{\"tag_name\":\"latest\"}"), &error);
         check(!invalid.valid && !error.isEmpty(), QStringLiteral("invalid release tag rejected"));

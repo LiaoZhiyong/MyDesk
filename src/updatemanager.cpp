@@ -29,6 +29,7 @@ namespace {
 
 constexpr char kLatestReleaseUrl[] = "https://api.github.com/repos/LiaoZhiyong/MyDesk/releases/latest";
 constexpr char kPackageAssetName[] = "MyDesk-windows-x64.zip";
+constexpr char kExeOnlyAssetName[] = "MyDesk-exe.zip";
 
 struct WinHttpHandle {
     HINTERNET h = nullptr;
@@ -312,19 +313,25 @@ UpdateManager::ReleaseInfo UpdateManager::parseReleaseJson(const QByteArray &jso
     info.notes = root.value(QStringLiteral("body")).toString();
     info.pageUrl = root.value(QStringLiteral("html_url")).toString();
 
+    // Prefer the tiny exe-only zip for online upgrades (Qt DLLs rarely change, so only
+    // MyDesk.exe is replaced on disk). Fall back to the full portable zip for releases
+    // that do not publish the small package.
     const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
     int fallbackIndex = -1;
-    int exactIndex = -1;
+    int fullIndex = -1;
+    int exeOnlyIndex = -1;
     for (int i = 0; i < assets.size(); ++i) {
         const QString name = assets.at(i).toObject().value(QStringLiteral("name")).toString();
-        if (name.compare(QLatin1String(kPackageAssetName), Qt::CaseInsensitive) == 0) {
-            exactIndex = i;
+        if (name.compare(QLatin1String(kExeOnlyAssetName), Qt::CaseInsensitive) == 0) {
+            exeOnlyIndex = i;
             break;
         }
+        if (name.compare(QLatin1String(kPackageAssetName), Qt::CaseInsensitive) == 0)
+            fullIndex = i;
         if (fallbackIndex < 0 && name.endsWith(QStringLiteral(".zip"), Qt::CaseInsensitive))
             fallbackIndex = i;
     }
-    const int assetIndex = exactIndex >= 0 ? exactIndex : fallbackIndex;
+    const int assetIndex = exeOnlyIndex >= 0 ? exeOnlyIndex : (fullIndex >= 0 ? fullIndex : fallbackIndex);
     if (assetIndex >= 0) {
         const QJsonObject asset = assets.at(assetIndex).toObject();
         info.assetName = asset.value(QStringLiteral("name")).toString();

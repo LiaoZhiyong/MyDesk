@@ -42,11 +42,18 @@ try {
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal
 
-    $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $size = (Get-Item -LiteralPath $zipPath).Length
-    Write-Output "Package: $zipPath"
-    Write-Output "Size:    $size bytes"
-    Write-Output "SHA256:  $hash"
+    # Small exe-only package preferred by the online updater when Qt DLLs are unchanged.
+    $exeZipPath = Join-Path $assetDir 'MyDesk-exe.zip'
+    if (Test-Path -LiteralPath $exeZipPath) { Remove-Item -LiteralPath $exeZipPath -Force }
+    Compress-Archive -Path (Join-Path $stage 'MyDesk.exe') -DestinationPath $exeZipPath -CompressionLevel Optimal
+
+    foreach ($p in @($zipPath, $exeZipPath)) {
+        $hash = (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant()
+        $size = (Get-Item -LiteralPath $p).Length
+        Write-Output "Package: $p"
+        Write-Output "Size:    $size bytes"
+        Write-Output "SHA256:  $hash"
+    }
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 }
