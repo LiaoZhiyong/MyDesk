@@ -47,7 +47,7 @@ struct WindowPlacement {
     double widthRatio = 0.0;        // width / availableGeometry.width()
     double heightRatio = 0.0;       // height / availableGeometry.height()
     bool dockedTop = false;          // top-edge auto-hide docking state
-    bool dockedCollapsed = false;    // collapsed to the 4px trigger strip vs revealed
+    bool dockedCollapsed = false;    // collapsed to the 2px trigger strip vs revealed
     QString screenName;
 };
 

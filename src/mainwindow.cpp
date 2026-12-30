@@ -61,7 +61,7 @@ constexpr int kWindowWidth = kMinWindowWidth;
 constexpr int kMinWindowHeight = 480;
 constexpr int kResizeBorder = 5;
 constexpr int kSnapDistance = 16;
-constexpr int kDockTriggerHeight = 4;
+constexpr int kDockTriggerHeight = 2;
 constexpr int kDragThreshold = 3;
 
 int hitTestResize(HWND hwnd, LPARAM lParam, qreal dpr)

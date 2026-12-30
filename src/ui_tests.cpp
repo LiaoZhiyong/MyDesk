@@ -701,8 +701,8 @@ int main(int argc, char *argv[])
                   QStringLiteral("settings: launch-at-login checkbox starts unchecked for isolated Run key"));
             check(overlay->launchModeCombo() && overlay->launchModeCombo()->currentIndex() == 0,
                   QStringLiteral("settings: launch mode defaults to double click"));
-            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.0")),
-                  QStringLiteral("settings: current version label shows 1.0.0"));
+            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.1")),
+                  QStringLiteral("settings: current version label shows 1.0.1"));
             check(overlay->autoCheckUpdateCheck() && overlay->autoCheckUpdateCheck()->isChecked()
                       && overlay->checkUpdateButton() && overlay->upgradeButton()
                       && !overlay->upgradeButton()->isVisible(),
@@ -924,11 +924,11 @@ int main(int argc, char *argv[])
         check(w.devWindowDocked(), QStringLiteral("dock: release at top edge docks top"));
         check(w.devWindowDockCollapsed(), QStringLiteral("dock: top-docked window starts collapsed"));
         const QPoint hiddenPos = w.devWindowTopLeft();
-        check(hiddenPos.x() == avail.left() && hiddenPos.y() + w.height() == avail.top() + 4,
-              QStringLiteral("dock: collapsed window leaves 4px trigger strip at top edge"));
+        check(hiddenPos.x() == avail.left() && hiddenPos.y() + w.height() == avail.top() + 2,
+              QStringLiteral("dock: collapsed window leaves 2px trigger strip at top edge"));
 
         // Hovering the trigger strip before the pointer has left it must not re-reveal.
-        const QPoint triggerPoint(avail.left() + w.width() / 2, avail.top() + 3);
+        const QPoint triggerPoint(avail.left() + w.width() / 2, avail.top() + 1);
         w.devDockPoll(triggerPoint);
         QTest::qWait(40);
         check(w.devWindowDockCollapsed(), QStringLiteral("dock: trigger stays collapsed until pointer re-enters"));
@@ -947,7 +947,7 @@ int main(int argc, char *argv[])
         w.devDockPoll(QPoint(avail.left() - 40, avail.top() + w.height() / 2));
         QTest::qWait(260);
         check(w.devWindowDockCollapsed(), QStringLiteral("dock: leaving revealed window collapses it"));
-        check(w.devWindowTopLeft().y() + w.height() == avail.top() + 4,
+        check(w.devWindowTopLeft().y() + w.height() == avail.top() + 2,
               QStringLiteral("dock: re-collapsed window returns to trigger strip"));
 
         // After collapsing, the pointer must leave the strip again before hover can reveal.
@@ -1649,7 +1649,7 @@ int main(int argc, char *argv[])
             w.hide();
         }
 
-        // Top dock with collapsed 4px strip and revealed dock states both restore.
+        // Top dock with collapsed 2px strip and revealed dock states both restore.
         for (int collapsed = 1; collapsed >= 0; --collapsed) {
             QJsonObject wobj;
             wobj.insert(QStringLiteral("centerXRatio"), (90.0 + 195.0) / avail.width());
@@ -1665,11 +1665,11 @@ int main(int argc, char *argv[])
             w.devSetDockPollingEnabled(false);
             w.show(); QTest::qWait(120);
             const QPoint pos = w.devWindowTopLeft();
-            const int expectedY = collapsed ? (avail.top() - w.height() + 4) : avail.top();
+            const int expectedY = collapsed ? (avail.top() - w.height() + 2) : avail.top();
             const bool topmostNow = (GetWindowLongPtr(reinterpret_cast<HWND>(w.winId()), GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
             check(w.devWindowDocked() && w.devWindowDockCollapsed() == (collapsed != 0) &&
                       pos.y() == expectedY && qAbs(pos.x() - (avail.left() + 90)) <= 3 && topmostNow,
-                  QString(collapsed ? QStringLiteral("placement: collapsed top dock and 4px strip restore")
+                  QString(collapsed ? QStringLiteral("placement: collapsed top dock and 2px strip restore")
                                     : QStringLiteral("placement: revealed top dock state restores")) +
                       QStringLiteral(" [docked=%1 collapsed=%2 posY=%3 expectedY=%4 height=%5 topmost=%6]")
                           .arg(w.devWindowDocked()).arg(w.devWindowDockCollapsed()).arg(pos.y()).arg(expectedY).arg(w.height()).arg(topmostNow));
