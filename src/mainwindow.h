@@ -26,6 +26,10 @@ class SearchBox;
 class TitleBar;
 class UpdateManager;
 class QAction;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDragLeaveEvent;
+class QDropEvent;
 
 class MainWindow : public QWidget {
 public:
@@ -62,6 +66,10 @@ protected:
     void hideEvent(QHideEvent *event) override;
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -99,6 +107,9 @@ private:
     void onLaunchAtLoginRequested(bool enabled);
     void syncUpdateUi();
     void onGroupSubmitted(const QString &name, const QString &path);
+    void handleDragEnter(QDragEnterEvent *event);
+    void handleDragMove(QDragMoveEvent *event);
+    void handleDrop(QDropEvent *event);
     void onGroupToggleRequested(const QString &groupId);
     void onGroupOpenRequested(const QString &groupId);
     void onGroupDeleteRequested(const QString &groupId);

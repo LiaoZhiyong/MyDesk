@@ -18,6 +18,10 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -28,6 +32,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMoveEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -114,6 +119,32 @@ QString settingsRunKeyPath()
 // Keep the hourglass mask briefly after ShellExecute accepts the launch command so the user
 // gets clear feedback and rapid repeat clicks stay blocked while the shell processes the call.
 constexpr int kLaunchMaskHoldMs = 600;
+
+bool hasExistingDirectoryUrl(const QMimeData *mime)
+{
+    if (!mime || !mime->hasUrls()) return false;
+    for (const QUrl &url : mime->urls()) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir()) return true;
+    }
+    return false;
+}
+
+QString uniqueGroupNameForDir(const QString &path, const QSet<QString> &existingLowerNames)
+{
+    const QString clean = QDir::cleanPath(QDir(path).absolutePath());
+    QString base = QFileInfo(clean).fileName().trimmed();
+    if (base.isEmpty()) base = QDir(clean).dirName().trimmed();
+    if (base.isEmpty()) base = QStringLiteral("分组");
+    base = base.left(16).trimmed();
+    if (!existingLowerNames.contains(base.toLower())) return base;
+
+    for (int i = 2; ; ++i) {
+        const QString suffix = QStringLiteral(" ") + QString::number(i);
+        const QString prefix = base.left(qMax(1, 16 - suffix.size())).trimmed();
+        const QString candidate = prefix + suffix;
+        if (!existingLowerNames.contains(candidate.toLower())) return candidate;
+    }
+}
 }
 
 struct MainWindow::ScanContext {
@@ -233,6 +264,11 @@ void MainWindow::setupUi()
     setObjectName(QStringLiteral("mainWindow"));
     m_listView->setObjectName(QStringLiteral("appListView"));
     m_searchBox->edit()->installEventFilter(this);
+
+    // Accept dropped folders anywhere in the window, including over child widgets
+    // (such as the search line edit) that would otherwise swallow URI drops.
+    setAcceptDrops(true);
+    for (QWidget *child : findChildren<QWidget *>()) child->installEventFilter(this);
 
     connect(m_titleBar, &TitleBar::pinClicked, this, &MainWindow::onPinClicked);
     connect(m_titleBar, &TitleBar::settingsClicked, this, &MainWindow::onSettingsClicked);
@@ -923,6 +959,27 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched != this) {
+        if (event->type() == QEvent::DragEnter) {
+            auto *de = static_cast<QDragEnterEvent *>(event);
+            if (de->mimeData() && de->mimeData()->hasUrls()) {
+                handleDragEnter(de);
+                return true;
+            }
+        } else if (event->type() == QEvent::DragMove) {
+            auto *de = static_cast<QDragMoveEvent *>(event);
+            if (de->mimeData() && de->mimeData()->hasUrls()) {
+                handleDragMove(de);
+                return true;
+            }
+        } else if (event->type() == QEvent::Drop) {
+            auto *de = static_cast<QDropEvent *>(event);
+            if (de->mimeData() && de->mimeData()->hasUrls()) {
+                handleDrop(de);
+                return true;
+            }
+        }
+    }
     if (watched == m_searchBox->edit() && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if (ke->key() == Qt::Key_Escape) {
@@ -1114,6 +1171,106 @@ void MainWindow::onGroupSubmitted(const QString &name, const QString &path)
     refreshAll();
     m_listView->scrollToGroup(groupId);
     setupWatchers();
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    handleDragEnter(event);
+}
+
+void MainWindow::dragMoveEvent(QDragMoveEvent *event)
+{
+    handleDragMove(event);
+}
+
+void MainWindow::dragLeaveEvent(QDragLeaveEvent *event)
+{
+    QWidget::dragLeaveEvent(event);
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    handleDrop(event);
+}
+
+void MainWindow::handleDragEnter(QDragEnterEvent *event)
+{
+    if (!anyOverlayOpen() && hasExistingDirectoryUrl(event->mimeData())) {
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    } else {
+        event->ignore();
+    }
+}
+
+void MainWindow::handleDragMove(QDragMoveEvent *event)
+{
+    if (!anyOverlayOpen() && hasExistingDirectoryUrl(event->mimeData())) {
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    } else {
+        event->ignore();
+    }
+}
+
+void MainWindow::handleDrop(QDropEvent *event)
+{
+    if (anyOverlayOpen() || !event->mimeData() || !event->mimeData()->hasUrls()) {
+        event->ignore();
+        return;
+    }
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+
+    QSet<QString> existingNamesLower;
+    QSet<QString> mappedPathsLower;
+    for (const Group &group : m_state.groups) {
+        existingNamesLower.insert(group.name.trimmed().toLower());
+        mappedPathsLower.insert(Backend::normalizedId(group.path));
+    }
+
+    QStringList createdIds, createdNames;
+    int skippedExisting = 0;
+    int skippedOther = 0;
+    QSet<QString> batchPaths;
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (!url.isLocalFile()) { ++skippedOther; continue; }
+        const QFileInfo info(url.toLocalFile());
+        if (!info.exists() || !info.isDir()) { ++skippedOther; continue; }
+        const QString key = Backend::normalizedId(info.absoluteFilePath());
+        if (batchPaths.contains(key)) continue;
+        batchPaths.insert(key);
+        if (mappedPathsLower.contains(key)) { ++skippedExisting; continue; }
+        const QString name = uniqueGroupNameForDir(info.absoluteFilePath(), existingNamesLower);
+        const QString groupId = Backend::createGroup(m_state, name, info.absoluteFilePath());
+        existingNamesLower.insert(name.toLower());
+        mappedPathsLower.insert(key);
+        m_lastDir = QDir::cleanPath(info.absoluteFilePath());
+        createdIds.append(groupId);
+        createdNames.append(name);
+    }
+
+    if (!createdIds.isEmpty()) {
+        saveState();
+        clearSearchSilently();
+        for (const QString &id : createdIds) startGroupScan(id);
+        refreshAll();
+        m_listView->scrollToGroup(createdIds.first());
+        setupWatchers();
+    }
+
+    if (createdIds.size() == 1 && skippedExisting == 0 && skippedOther == 0) {
+        showTransientStatus(QStringLiteral("已添加分组「%1」").arg(createdNames.first()));
+    } else if (!createdIds.isEmpty()) {
+        QString msg = QStringLiteral("已添加 %1 个分组").arg(createdIds.size());
+        if (skippedExisting > 0) msg += QStringLiteral("，跳过 %1 个已有映射").arg(skippedExisting);
+        if (skippedOther > 0) msg += QStringLiteral("，忽略 %1 个非目录项").arg(skippedOther);
+        showTransientStatus(msg);
+    } else if (skippedExisting > 0 && skippedOther == 0) {
+        showTransientStatus(QStringLiteral("目录已有对应分组，未重复添加"));
+    } else {
+        showTransientStatus(QStringLiteral("请拖入已存在的文件夹"));
+    }
 }
 
 void MainWindow::onGroupToggleRequested(const QString &groupId)

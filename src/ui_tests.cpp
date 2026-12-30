@@ -12,6 +12,9 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFontMetrics>
@@ -20,6 +23,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScreen>
@@ -29,6 +33,7 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QToolButton>
+#include <QUrl>
 #include <QUuid>
 #include <QWindow>
 #include <QtTest/QtTest>
@@ -701,8 +706,8 @@ int main(int argc, char *argv[])
                   QStringLiteral("settings: launch-at-login checkbox starts unchecked for isolated Run key"));
             check(overlay->launchModeCombo() && overlay->launchModeCombo()->currentIndex() == 0,
                   QStringLiteral("settings: launch mode defaults to double click"));
-            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.2")),
-                  QStringLiteral("settings: current version label shows 1.0.2"));
+            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.3")),
+                  QStringLiteral("settings: current version label shows 1.0.3"));
             check(overlay->autoCheckUpdateCheck() && overlay->autoCheckUpdateCheck()->isChecked()
                       && overlay->checkUpdateButton() && overlay->upgradeButton()
                       && !overlay->upgradeButton()->isVisible(),
@@ -1716,6 +1721,104 @@ int main(int argc, char *argv[])
         auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
         check(completed && waitForRowCount(view, 32),
               QStringLiteral("startup-async: background initial scans finish and populate view"));
+        w.hide();
+    }
+
+    // 5j. Dragging folders onto the window quickly creates mapped groups.
+    {
+        QTemporaryDir tmp;
+        const QString configPath = QDir(tmp.path()).filePath(QStringLiteral("drop-config.json"));
+        const QString dir1 = QDir(tmp.path()).filePath(QStringLiteral("Tools"));
+        const QString dir2 = QDir(tmp.path()).filePath(QStringLiteral("other/Tools"));
+        const QString plainFile = QDir(tmp.path()).filePath(QStringLiteral("plain.txt"));
+        QDir().mkpath(dir1);
+        QDir().mkpath(dir2);
+        { QFile f(plainFile); f.open(QIODevice::WriteOnly); f.write("x"); f.close(); }
+
+        MainWindow w(configPath, false, nullptr, false, false);
+        w.devSetDockPollingEnabled(false);
+        w.show();
+        QTest::qWait(60);
+
+        auto readGroups = [&]() -> QJsonArray {
+            QFile f(configPath);
+            if (!f.open(QIODevice::ReadOnly)) return QJsonArray();
+            return QJsonDocument::fromJson(f.readAll()).object()
+                .value(QStringLiteral("groups")).toArray();
+        };
+        auto dropOnto = [](QWidget *target, const QMimeData *mime, bool *enterAccepted, bool *moveAccepted) {
+            QDragEnterEvent enter(QPoint(40, 120), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &enter);
+            if (enterAccepted) *enterAccepted = enter.isAccepted();
+            QDragMoveEvent move(QPoint(40, 120), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &move);
+            if (moveAccepted) *moveAccepted = move.isAccepted();
+            QDropEvent drop(QPointF(40, 120), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(target, &drop);
+            return drop.isAccepted();
+        };
+
+        check(w.acceptDrops(), QStringLiteral("drag-group: main window accepts drops"));
+
+        QMimeData fileMime;
+        QList<QUrl> fileUrls; fileUrls << QUrl::fromLocalFile(plainFile);
+        fileMime.setUrls(fileUrls);
+        QDragEnterEvent fileEnter(QPoint(40, 120), Qt::CopyAction, &fileMime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &fileEnter);
+        check(!fileEnter.isAccepted(), QStringLiteral("drag-group: file-only drag is not accepted"));
+
+        QMimeData missingMime;
+        QList<QUrl> missingUrls; missingUrls << QUrl::fromLocalFile(QDir(tmp.path()).filePath(QStringLiteral("missing-dir")));
+        missingMime.setUrls(missingUrls);
+        QDragEnterEvent missingEnter(QPoint(40, 120), Qt::CopyAction, &missingMime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &missingEnter);
+        check(!missingEnter.isAccepted(), QStringLiteral("drag-group: nonexistent directory drag is not accepted"));
+
+        QList<QUrl> firstUrls; firstUrls << QUrl::fromLocalFile(dir1);
+        QMimeData firstMime; firstMime.setUrls(firstUrls);
+        auto *searchEdit = w.findChild<QLineEdit *>(QStringLiteral("searchInput"));
+        bool firstEnter = false, firstMove = false;
+        const bool firstDropAccepted = dropOnto(searchEdit, &firstMime, &firstEnter, &firstMove);
+        QJsonArray groups = readGroups();
+        check(firstEnter && firstMove && firstDropAccepted && searchEdit->text().isEmpty(),
+              QStringLiteral("drag-group: drop over child search input handled without editing text"));
+        check(groups.size() == 1
+                  && groups.first().toObject().value(QStringLiteral("name")).toString() == QStringLiteral("Tools")
+                  && Backend::normalizedId(groups.first().toObject().value(QStringLiteral("path")).toString())
+                         == Backend::normalizedId(dir1),
+              QStringLiteral("drag-group: single folder drop persists group named after folder"));
+
+        QList<QUrl> batchUrls;
+        batchUrls << QUrl::fromLocalFile(dir2) << QUrl::fromLocalFile(dir1 + QStringLiteral("/"))
+                  << QUrl::fromLocalFile(plainFile);
+        QMimeData batchMime; batchMime.setUrls(batchUrls);
+        auto *view = w.findChild<AppListView *>(QStringLiteral("appListView"));
+        bool batchEnter = false, batchMove = false;
+        const bool batchDropAccepted = dropOnto(view, &batchMime, &batchEnter, &batchMove);
+        groups = readGroups();
+        auto *statusLabel = w.findChild<QLabel *>(QStringLiteral("statusText"));
+        check(batchEnter && batchMove && batchDropAccepted && groups.size() == 2
+                  && groups.at(1).toObject().value(QStringLiteral("name")).toString() == QStringLiteral("Tools 2")
+                  && Backend::normalizedId(groups.at(1).toObject().value(QStringLiteral("path")).toString())
+                         == Backend::normalizedId(dir2),
+              QStringLiteral("drag-group: batch drop uniquifies colliding folder name and skips already-mapped folder"));
+        check(statusLabel && statusLabel->text().contains(QStringLiteral("跳过 1 个已有映射")),
+              QStringLiteral("drag-group: status bar reports skipped existing mapping"));
+
+        const QString dir3 = QDir(tmp.path()).filePath(QStringLiteral("OverlayBlockedDir"));
+        QDir().mkpath(dir3);
+        QList<QUrl> thirdUrls; thirdUrls << QUrl::fromLocalFile(dir3);
+        QMimeData thirdMime; thirdMime.setUrls(thirdUrls);
+        w.devOpenAddGroup();
+        QApplication::processEvents();
+        bool blockedEnter = true, blockedMove = true;
+        dropOnto(&w, &thirdMime, &blockedEnter, &blockedMove);
+        check(!blockedEnter && readGroups().size() == 2,
+              QStringLiteral("drag-group: drops ignored while an overlay dialog is open"));
+        auto *addOverlay = w.findChild<AddGroupOverlay *>();
+        auto *cancelBtn = addOverlay ? addOverlay->findChild<QPushButton *>(QStringLiteral("btnCancel")) : nullptr;
+        if (cancelBtn) QTest::mouseClick(cancelBtn, Qt::LeftButton);
+        QApplication::processEvents();
         w.hide();
     }
 
