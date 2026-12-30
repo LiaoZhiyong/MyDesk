@@ -24,6 +24,8 @@ class AppListView;
 class BottomBar;
 class SearchBox;
 class TitleBar;
+class UpdateManager;
+class QAction;
 
 class MainWindow : public QWidget {
 public:
@@ -32,6 +34,7 @@ public:
     ~MainWindow() override;
 
     void flushWindowState();
+    void startAutoUpdateChecks();
     bool initialScansComplete() const { return m_initialScanIds.isEmpty(); }
 
     // Small hooks used by the offscreen screenshot mode and backend tests.
@@ -94,6 +97,7 @@ private:
     void onSettingsChanged(const QString &fontFamily, int fontSize);
     void onLaunchModeRequested(bool singleClick);
     void onLaunchAtLoginRequested(bool enabled);
+    void syncUpdateUi();
     void onGroupSubmitted(const QString &name, const QString &path);
     void onGroupToggleRequested(const QString &groupId);
     void onGroupOpenRequested(const QString &groupId);
@@ -157,6 +161,11 @@ private:
     AddGroupOverlay *m_overlay = nullptr;
     ConfirmOverlay *m_confirm = nullptr;
     SettingsOverlay *m_settingsOverlay = nullptr;
+    UpdateManager *m_updateManager = nullptr;
+    QAction *m_trayUpdateAction = nullptr;
+    QTimer *m_autoUpdateTimer = nullptr;
+    QString m_notifiedUpdateVersion;
+    bool m_trayUpdateCheckPending = false;
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_trayMenu = nullptr;
     QFileSystemWatcher *m_watcher = nullptr;

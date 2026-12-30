@@ -1,5 +1,7 @@
 #include "appstate.h"
 #include "icondraw.h"
+#include "updatemanager.h"
+#include "version.h"
 
 #include <QApplication>
 #include <QDir>
@@ -179,6 +181,7 @@ int main(int argc, char *argv[])
         state.viewMode = ViewMode::Grid;
         state.pinned = true;
         state.singleClickLaunch = true;
+        state.autoCheckUpdate = false;
         state.groups[0].viewMode = ViewMode::Grid;
         state.groups[1].viewMode = ViewMode::List;
         const QString newId = Backend::createGroup(state, QStringLiteral("日常工具"), QDir(tempDir).filePath(QStringLiteral("daily")));
@@ -206,6 +209,7 @@ int main(int argc, char *argv[])
         check(reloaded.viewMode == ViewMode::Grid && reloaded.pinned,
               QStringLiteral("view/pinned persisted"));
         check(reloaded.singleClickLaunch, QStringLiteral("launchMode persisted"));
+        check(!reloaded.autoCheckUpdate, QStringLiteral("autoCheckUpdate=false persisted"));
         check(reloaded.groups[0].viewMode == ViewMode::Grid &&
                   reloaded.groups[1].viewMode == ViewMode::List,
               QStringLiteral("per-group view modes persisted independently"));
@@ -574,6 +578,43 @@ int main(int argc, char *argv[])
         check(!Backend::isLaunchAtLoginEnabled(valueName), QStringLiteral("launch at login reads back disabled"));
         check(!Backend::setLaunchAtLoginEnabled(true, exePath, QString(), &error) && !error.isEmpty(),
               QStringLiteral("empty startup value name is rejected"));
+    }
+
+    // --- 5d. Version comparison and GitHub release parsing ----------------
+    {
+        check(QStringLiteral(MYDESK_VERSION) == QStringLiteral("1.0.0"), QStringLiteral("build version is 1.0.0"));
+        check(UpdateManager::compareVersions(QStringLiteral("v1.2.0"), QStringLiteral("1.1.9")) > 0,
+              QStringLiteral("v1.2.0 is newer than 1.1.9"));
+        check(UpdateManager::compareVersions(QStringLiteral("1.0.0"), QStringLiteral("v1.0")) == 0,
+              QStringLiteral("1.0.0 equals v1.0"));
+        check(UpdateManager::compareVersions(QStringLiteral("1.10.0"), QStringLiteral("1.9.9")) > 0,
+              QStringLiteral("numeric version compare 1.10.0 > 1.9.9"));
+        check(UpdateManager::compareVersions(QStringLiteral("0.9.9"), QStringLiteral("1.0.0")) < 0,
+              QStringLiteral("older version detected"));
+
+        const QByteArray sampleJson = R"JSON({
+            "tag_name": "v1.2.3",
+            "name": "MyDesk 1.2.3",
+            "body": "Release notes",
+            "html_url": "https://github.com/LiaoZhiyong/MyDesk/releases/tag/v1.2.3",
+            "assets": [
+                {"name": "notes.txt", "size": 10, "browser_download_url": "https://example/notes.txt"},
+                {"name": "MyDesk-windows-x64.zip", "size": 123456,
+                 "browser_download_url": "https://example/MyDesk-windows-x64.zip",
+                 "digest": "sha256:ABCDEF1234"}
+            ]
+        })JSON";
+        QString error;
+        const auto release = UpdateManager::parseReleaseJson(sampleJson, &error);
+        check(release.valid && release.version == QStringLiteral("1.2.3"), QStringLiteral("release tag parsed"));
+        check(release.assetName == QStringLiteral("MyDesk-windows-x64.zip")
+                  && release.assetUrl == QStringLiteral("https://example/MyDesk-windows-x64.zip")
+                  && release.assetSize == 123456,
+              QStringLiteral("preferred windows zip asset selected"));
+        check(release.sha256 == QStringLiteral("abcdef1234"), QStringLiteral("sha256 digest normalized"));
+
+        const auto invalid = UpdateManager::parseReleaseJson(QByteArray("{\"tag_name\":\"latest\"}"), &error);
+        check(!invalid.valid && !error.isEmpty(), QStringLiteral("invalid release tag rejected"));
     }
 
     // --- 6. Icon drawing smoke test ---------------------------------------

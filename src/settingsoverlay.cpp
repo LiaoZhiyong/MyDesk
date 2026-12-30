@@ -2,6 +2,7 @@
 
 #include "icondraw.h"
 #include "theme.h"
+#include "version.h"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -396,6 +397,9 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     m_title = new QLabel(QStringLiteral("设置"), m_card);
     m_title->setObjectName(QStringLiteral("settingsTitle"));
     titleBox->addWidget(m_title);
+    m_versionLabel = new QLabel(QStringLiteral("版本 v%1").arg(QStringLiteral(MYDESK_VERSION)), m_card);
+    m_versionLabel->setObjectName(QStringLiteral("settingsVersion"));
+    titleBox->addWidget(m_versionLabel);
     header->addLayout(titleBox, 1);
 
     m_closeBtn = new QToolButton(m_card);
@@ -472,7 +476,40 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     m_launchAtLoginCheck->setCursor(Qt::PointingHandCursor);
     m_launchAtLoginCheck->setToolTip(QStringLiteral("登录 Windows 后自动运行 MyDesk"));
     main->addWidget(m_launchAtLoginCheck);
-    main->addSpacing(16);
+    main->addSpacing(10);
+
+    m_updateStatusLabel = new QLabel(QStringLiteral("可自动检查新版本并在线升级"), m_card);
+    m_updateStatusLabel->setObjectName(QStringLiteral("settingsUpdateStatus"));
+    m_updateStatusLabel->setFixedHeight(20);
+    main->addWidget(m_updateStatusLabel);
+    main->addSpacing(6);
+
+    auto *updateRow = new QHBoxLayout;
+    updateRow->setContentsMargins(0, 0, 0, 0);
+    updateRow->setSpacing(8);
+    m_autoCheckUpdateCheck = new QCheckBox(QStringLiteral("自动检查更新"), m_card);
+    m_autoCheckUpdateCheck->setObjectName(QStringLiteral("settingsAutoCheckUpdate"));
+    m_autoCheckUpdateCheck->setCursor(Qt::PointingHandCursor);
+    m_autoCheckUpdateCheck->setToolTip(QStringLiteral("启动后自动检查 GitHub 新版本"));
+    updateRow->addWidget(m_autoCheckUpdateCheck);
+    updateRow->addStretch(1);
+
+    m_checkUpdateBtn = new QPushButton(QStringLiteral("检查更新"), m_card);
+    m_checkUpdateBtn->setObjectName(QStringLiteral("settingsCheckUpdate"));
+    m_checkUpdateBtn->setFixedHeight(30);
+    m_checkUpdateBtn->setCursor(Qt::PointingHandCursor);
+    m_checkUpdateBtn->setFocusPolicy(Qt::TabFocus);
+    updateRow->addWidget(m_checkUpdateBtn);
+
+    m_upgradeBtn = new QPushButton(QStringLiteral("立即升级"), m_card);
+    m_upgradeBtn->setObjectName(QStringLiteral("settingsUpgrade"));
+    m_upgradeBtn->setFixedHeight(30);
+    m_upgradeBtn->setCursor(Qt::PointingHandCursor);
+    m_upgradeBtn->setFocusPolicy(Qt::TabFocus);
+    m_upgradeBtn->setVisible(false);
+    updateRow->addWidget(m_upgradeBtn);
+    main->addLayout(updateRow);
+    main->addSpacing(12);
 
     // Actions
     auto *actions = new QHBoxLayout;
@@ -509,6 +546,11 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
             this, [this](int) {
                 if (!m_loading) emit launchModeRequested(m_launchModeCombo->currentData().toBool());
             });
+    connect(m_autoCheckUpdateCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (!m_loading) emit autoUpdateCheckRequested(checked);
+    });
+    connect(m_checkUpdateBtn, &QPushButton::clicked, this, &SettingsOverlay::checkUpdateRequested);
+    connect(m_upgradeBtn, &QPushButton::clicked, this, &SettingsOverlay::upgradeRequested);
 
     for (QWidget *w : findChildren<QWidget *>()) {
         if (w && w->focusPolicy() != Qt::NoFocus)
@@ -528,9 +570,10 @@ void SettingsOverlay::applyTheme()
     const QString qss = QStringLiteral(R"(
 QFrame#settingsCard { background-color: %CARD%; border: 1px solid %LINE%; border-radius: 0px; }
 QLabel#settingsTitle { color: %TEXT%; background: transparent; }
+QLabel#settingsVersion, QLabel#settingsUpdateStatus { color: %TEXT3%; background: transparent; }
 QLabel#settingsLabel { color: %TEXT2%; background: transparent; }
 QLabel#settingsHint { color: %TEXT3%; background: transparent; }
-QCheckBox#settingsLaunchAtLogin { color: %TEXT%; background: transparent; spacing: 8px; }
+QCheckBox#settingsLaunchAtLogin, QCheckBox#settingsAutoCheckUpdate { color: %TEXT%; background: transparent; spacing: 6px; }
 QLabel#settingsPreview {
     background-color: %INPUTBG%;
     border: 1px solid %LINE%;
@@ -539,8 +582,11 @@ QLabel#settingsPreview {
 }
 QPushButton#settingsReset { background-color: %GROUPBG%; color: %TEXT2%; border: none; border-radius: 0px; padding: 0 13px; }
 QPushButton#settingsReset:hover { background-color: %GROUPHOVER%; color: %TEXT%; }
-QPushButton#settingsDone { background-color: %PRIMARY%; color: %PRIMARYTEXT%; border: none; border-radius: 0px; padding: 0 20px; }
-QPushButton#settingsDone:hover { background-color: %PRIMARYHOVER%; }
+QPushButton#settingsDone, QPushButton#settingsUpgrade { background-color: %PRIMARY%; color: %PRIMARYTEXT%; border: none; border-radius: 0px; padding: 0 14px; }
+QPushButton#settingsDone:hover, QPushButton#settingsUpgrade:hover { background-color: %PRIMARYHOVER%; }
+QPushButton#settingsCheckUpdate { background-color: %GROUPBG%; color: %TEXT2%; border: none; border-radius: 0px; padding: 0 12px; }
+QPushButton#settingsCheckUpdate:hover { background-color: %GROUPHOVER%; color: %TEXT%; }
+QPushButton#settingsCheckUpdate:disabled, QPushButton#settingsUpgrade:disabled { color: %TEXT3%; }
 QToolButton#settingsClose { background: transparent; border: none; border-radius: 0px; }
 QToolButton#settingsClose:hover { background-color: %ROWHOVER%; }
 )");
@@ -571,6 +617,11 @@ QToolButton#settingsClose:hover { background-color: %ROWHOVER%; }
 void SettingsOverlay::refreshFontsInternal()
 {
     m_title->setFont(Theme::font(15, QFont::DemiBold));
+    m_versionLabel->setFont(Theme::font(11, QFont::Normal));
+    m_updateStatusLabel->setFont(Theme::font(12, QFont::Normal));
+    m_autoCheckUpdateCheck->setFont(Theme::font(12, QFont::Normal));
+    m_checkUpdateBtn->setFont(Theme::font(12, QFont::DemiBold));
+    m_upgradeBtn->setFont(Theme::font(12, QFont::DemiBold));
     m_fontLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_sizeLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_launchModeLabel->setFont(Theme::font(12, QFont::DemiBold));
@@ -638,7 +689,8 @@ void SettingsOverlay::ensureFontCandidates()
     }
 }
 
-void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchAtLogin, bool singleClickLaunch)
+void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchAtLogin,
+                           bool singleClickLaunch, bool autoCheckUpdate)
 {
     m_loading = true;
     ensureFontCandidates();
@@ -651,6 +703,7 @@ void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchA
     m_fontSizeSpin->setValue(qBound(10, fontSize, 20));
     m_launchModeCombo->setCurrentIndex(singleClickLaunch ? 1 : 0);
     m_launchAtLoginCheck->setChecked(launchAtLogin);
+    m_autoCheckUpdateCheck->setChecked(autoCheckUpdate);
     refreshFontsInternal();
     m_loading = false;
 
@@ -665,6 +718,22 @@ void SettingsOverlay::setLaunchAtLoginChecked(bool checked)
 {
     QSignalBlocker blocker(m_launchAtLoginCheck);
     m_launchAtLoginCheck->setChecked(checked);
+}
+
+void SettingsOverlay::setAutoCheckUpdateChecked(bool checked)
+{
+    QSignalBlocker blocker(m_autoCheckUpdateCheck);
+    m_autoCheckUpdateCheck->setChecked(checked);
+}
+
+void SettingsOverlay::setUpdateStatus(const QString &text, bool busy, bool canUpgrade)
+{
+    m_updateStatusLabel->setText(text);
+    m_updateStatusLabel->setToolTip(text);
+    m_checkUpdateBtn->setEnabled(!busy);
+    m_upgradeBtn->setVisible(canUpgrade);
+    m_upgradeBtn->setEnabled(!busy);
+    relayout();
 }
 
 void SettingsOverlay::closeOverlay()
@@ -705,17 +774,23 @@ void SettingsOverlay::resetToDefaults()
     m_launchModeCombo->setCurrentIndex(0);
     const bool disableLaunchAtLogin = m_launchAtLoginCheck->isChecked();
     m_launchAtLoginCheck->setChecked(false);
+    const bool enableAutoUpdate = !m_autoCheckUpdateCheck->isChecked();
+    m_autoCheckUpdateCheck->setChecked(true);
     m_loading = false;
     emitCurrentSettings();
     if (resetLaunchMode) emit launchModeRequested(false);
     if (disableLaunchAtLogin) emit launchAtLoginRequested(false);
+    if (enableAutoUpdate) emit autoUpdateCheckRequested(true);
 }
 
 void SettingsOverlay::focusNextChildInOverlay(bool forward)
 {
-    const QList<QWidget *> order = QList<QWidget *>()
-                                   << m_closeBtn << m_fontCombo << m_fontSizeSpin
-                                   << m_launchModeCombo << m_launchAtLoginCheck << m_resetBtn << m_doneBtn;
+    QList<QWidget *> order = QList<QWidget *>()
+                             << m_closeBtn << m_fontCombo << m_fontSizeSpin
+                             << m_launchModeCombo << m_launchAtLoginCheck << m_autoCheckUpdateCheck
+                             << m_checkUpdateBtn;
+    if (m_upgradeBtn->isVisible()) order << m_upgradeBtn;
+    order << m_resetBtn << m_doneBtn;
     QWidget *current = QApplication::focusWidget();
     if (!current) current = focusWidget();
     int idx = -1;

@@ -63,6 +63,12 @@
   - 命名互斥量实现单实例：再次启动会把已有窗口带到前台
   - 启动方式：设置页“启动方式”可选“双击运行”（默认）或“单击运行”，保存在配置 `launchMode`（`double` / `single`）中，立即生效；触发应用启动时图标显示沙漏遮罩，`ShellExecute` 成功接受启动命令后延迟 0.6s 移除（启动失败立即清除），期间拦截同一图标的重复触发
 - 开机启动：设置页“开机启动”写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，保留当前 exe 路径与 `--config` 自定义参数，启用前校验注册表实际值
+- **版本号、新版本检测与在线升级**：
+  - 版本号统一由 `CMakeLists.txt` 的 `project(MyDesk VERSION x.y.z)` 定义，写入生成的 `version.h`、Windows exe 版本资源与 `MyDesk.exe --version`；设置弹窗标题下方显示 `版本 vX.Y.Z`。
+  - 启动 3.5 秒后自动检查 GitHub 最新 Release（每 6 小时复查一次，可在设置页“自动检查更新”或配置 `autoCheckUpdate` 关闭），也可从设置页“检查更新”或托盘右键菜单手动检查；命令行 `MyDesk.exe --check-update` 可直接输出检测结果。
+  - 网络层使用系统原生 **WinHTTP**（Windows TLS / Schannel 与系统代理），便携包无需额外分发 Qt5Network 或 OpenSSL DLL。版本比较按数字段进行（忽略标签 `v` 前缀）。
+  - 发现新版本时设置页显示“立即升级”按钮，托盘菜单项变为“升级到 vX.Y.Z”，并给出底部状态提示/托盘气泡（同一版本每次运行只提示一次）。下载 zip 到临时目录后校验文件大小与 GitHub 提供的 SHA256 `digest`（若有），再启动独立的隐藏 PowerShell 脚本，由主程序保存配置退出、脚本等待进程结束后解压覆盖程序文件并携带原 `--config` 参数重启。升级日志写入 `%TEMP%\MyDesk-update.log`；若目录无写权限或下载失败，可一键打开 Release 页面手动下载。
+  - 升级只替换程序目录中的便携文件，不修改 `%APPDATA%\MyDesk\config.json` 或自定义配置文件；Release 便携包附件固定命名为 `MyDesk-windows-x64.zip`（也兼容任意 `.zip` 附件作为后备）。
   - **启动加速与临时优先级提升**：进程入口立即将进程优先级临时提升为 `HIGH_PRIORITY_CLASS`、主线程提升为 `THREAD_PRIORITY_ABOVE_NORMAL`（Windows 登录启动项仍由 Explorer 按自身顺序拉起，应用无法靠 Run 键值改变系统枚举先后，只能从进程调度优先级与自身耗时优化）；窗口先显示、首轮各分组目录在后台并行扫描，托盘延后到事件循环下一轮创建，设置页系统字体列表延迟到首次打开时才枚举。首轮扫描完成（或最长 8 秒兜底）即恢复原进程优先级与主线程普通优先级，驻留后不占用高优先级；本机真实 7 个映射目录实测首窗可见从约 998–1118ms 降到约 527–553ms
 - **空状态**：首次运行无分组时的引导、搜索无结果、新建空分组提示与失效映射目录提示
 
@@ -120,6 +126,16 @@ dist/
 注意：本机 Qt 5.15.2 下直接运行 `windeployqt` 会补丁 `Qt5Core.dll` 等文件，导致部署版启动报 `0xC0000139`。当前 `dist/` 使用的是**未打补丁的原始 Qt DLL + `qt.conf`**，已验证可脱离 `PATH` 直接运行。重新部署时按同样方式从 `D:\Qt\5.15.2\msvc2019_64\bin` 与 `plugins` 复制文件即可。
 
 目标机器需要 Microsoft Visual C++ 2015–2022 Redistributable (x64)（开发机已安装）。
+
+### 打包发布与在线升级
+
+发布新版本时先递增 `CMakeLists.txt` 中的 `project(MyDesk VERSION ...)`，再执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1
+```
+
+脚本会构建 Release、把新的 `MyDesk.exe` 复制到 `dist\`（保留 `dist\` 中原有的未补丁 Qt DLL，不调用 `windeployqt`），并将 `dist\` 根目录内容压缩为 `build\release-assets\MyDesk-windows-x64.zip`。随后提交并推送代码、推送 `vX.Y.Z` 标签，在 GitHub Releases 发布同标签的非草稿 Release 并上传 `MyDesk-windows-x64.zip` 附件（不要只依赖 GitHub 自动生成的 Source code zip，在线升级优先匹配 `MyDesk-windows-x64.zip`）。
 
 ## 实测数据（本机 Release）
 
@@ -192,6 +208,7 @@ ctest --test-dir build -C Release --output-on-failure
 | `--search <text>` | 截图时预填搜索 |
 | `--modal` | 截图时打开“添加分组”弹窗 |
 | `--settings` | 截图时打开“设置”弹窗 |
+| `--check-update` | 不打开窗口，检查 GitHub 最新 Release 并输出结果后退出（诊断用，也可用 `--version` 查看当前版本号） |
 | `--select <name>` | 截图时选中指定名称的应用 |
 | `--height <px>` | 截图时覆盖窗口高度 |
 | `--no-tray` | 禁用托盘图标 |
@@ -228,6 +245,7 @@ dist/                    可直接运行的部署目录
   "version": 1,
   "view": "list",
   "pinned": false,
+  "autoCheckUpdate": true,
   "window": {
     "x": 120, "y": 80, "width": 380, "height": 820,
     "dockedTop": false, "dockedCollapsed": false, "screenName": "\\\\.\\DISPLAY1"
@@ -251,4 +269,4 @@ dist/                    可直接运行的部署目录
 - 图标缓存只增不减；目标程序升级导致图标变化时会按修改时间生成新缓存
 - `sample-data` 中的 `.lnk` 来自本机开始菜单，演示配置使用绝对路径，移动工作区目录后需要更新演示配置
 - Windows 10 下窗口为直角边缘：实测自绘透明圆角窗口会失去原生阴影，而 `SetWindowRgn` 圆角区域同样会让 DWM 阴影消失，因此优先保留原生阴影与不透明窗口的文字清晰度
-- 尚未包含：全局快捷键、自动更新、安装包与代码签名
+- 在线升级面向 Windows 便携 zip 目录，替换程序文件依赖系统自带 Windows PowerShell（`Expand-Archive`）；尚未包含全局快捷键、安装程序与代码签名

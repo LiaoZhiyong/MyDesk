@@ -1,5 +1,7 @@
 #include "mainwindow.h"
 #include "theme.h"
+#include "updatemanager.h"
+#include "version.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -8,6 +10,13 @@
 #include <QTimer>
 
 #include <cstdio>
+
+static void writeStdoutLine(const QString &line)
+{
+    const QByteArray utf8 = (line + QLatin1Char('\n')).toUtf8();
+    std::fwrite(utf8.constData(), 1, static_cast<size_t>(utf8.size()), stdout);
+    std::fflush(stdout);
+}
 
 #include <windows.h>
 
@@ -61,7 +70,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("MyDesk"));
     QCoreApplication::setOrganizationName(QStringLiteral("MyDesk"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(MYDESK_VERSION));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("MyDesk - 目录映射式桌面应用启动器"));
@@ -78,6 +87,7 @@ int main(int argc, char *argv[])
     QCommandLineOption heightOpt(QStringLiteral("height"), QStringLiteral("覆盖窗口高度（像素，用于截图）"), QStringLiteral("px"));
     QCommandLineOption noTrayOpt(QStringLiteral("no-tray"), QStringLiteral("禁用托盘图标"));
     QCommandLineOption allowMultipleOpt(QStringLiteral("allow-multiple"), QStringLiteral("调试用：跳过单实例检测"));
+    QCommandLineOption checkUpdateOpt(QStringLiteral("check-update"), QStringLiteral("检查 GitHub 最新版本并输出结果后退出"));
 
     parser.addOption(configOpt);
     parser.addOption(screenshotOpt);
@@ -89,7 +99,25 @@ int main(int argc, char *argv[])
     parser.addOption(heightOpt);
     parser.addOption(noTrayOpt);
     parser.addOption(allowMultipleOpt);
+    parser.addOption(checkUpdateOpt);
     parser.process(app);
+
+    if (parser.isSet(checkUpdateOpt)) {
+        UpdateManager updater(QStringLiteral(MYDESK_VERSION));
+        QObject::connect(&updater, &UpdateManager::checkCompleted, &app,
+                         [&](bool updateAvailable, bool, const QString &message) {
+                             writeStdoutLine(QStringLiteral("updateAvailable=%1 latest=%2 message=%3")
+                                                 .arg(updateAvailable ? 1 : 0)
+                                                 .arg(updater.release().version, message));
+                             QCoreApplication::exit(updater.state() == UpdateManager::State::Error ? 1 : 0);
+                         });
+        QTimer::singleShot(45000, &app, [&]() {
+            writeStdoutLine(QStringLiteral("update check timed out"));
+            QCoreApplication::exit(2);
+        });
+        updater.checkForUpdates(true);
+        return app.exec();
+    }
 
     const bool captureMode = parser.isSet(screenshotOpt);
     const bool enableTray = !parser.isSet(noTrayOpt) && !captureMode;
@@ -134,6 +162,7 @@ int main(int argc, char *argv[])
     }
 
     window.show();
+    if (!captureMode) window.startAutoUpdateChecks();
 
     if (captureMode) {
         priorityGuard.release();

@@ -634,6 +634,7 @@ LoadResult loadConfig(AppState &state, QString *error)
         state.singleClickLaunch = false;
         state.fontFamily.clear();
         state.fontSize = 12;
+        state.autoCheckUpdate = true;
         state.placement = WindowPlacement();
         return LoadResult::Missing;
     }
@@ -662,6 +663,7 @@ LoadResult loadConfig(AppState &state, QString *error)
     next.singleClickLaunch = root.value(QStringLiteral("launchMode")).toString() == QStringLiteral("single");
     next.fontFamily = root.value(QStringLiteral("fontFamily")).toString().trimmed();
     next.fontSize = qBound(10, root.value(QStringLiteral("fontSize")).toInt(12), 20);
+    next.autoCheckUpdate = root.value(QStringLiteral("autoCheckUpdate")).toBool(true);
 
     const QJsonValue windowValue = root.value(QStringLiteral("window"));
     if (windowValue.isObject()) {
@@ -725,6 +727,7 @@ bool saveConfig(const AppState &state, QString *error)
     root.insert(QStringLiteral("launchMode"), state.singleClickLaunch ? QStringLiteral("single") : QStringLiteral("double"));
     root.insert(QStringLiteral("fontFamily"), state.fontFamily);
     root.insert(QStringLiteral("fontSize"), qBound(10, state.fontSize, 20));
+    root.insert(QStringLiteral("autoCheckUpdate"), state.autoCheckUpdate);
     if (state.placement.valid) {
         QJsonObject win;
         win.insert(QStringLiteral("centerXRatio"), state.placement.centerXRatio);

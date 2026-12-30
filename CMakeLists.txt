@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(MyDesk VERSION 0.1.0 LANGUAGES CXX)
+project(MyDesk VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,6 +26,14 @@ set(MYDESK_SOURCES
     src/icondraw.cpp
     src/icondraw.h
     src/theme.h
+    src/updatemanager.cpp
+    src/updatemanager.h
+)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/version.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/version.h"
+    @ONLY
 )
 
 if(WIN32)
@@ -36,11 +44,11 @@ if(WIN32)
 endif()
 
 add_executable(MyDesk WIN32 ${MYDESK_SOURCES})
-target_include_directories(MyDesk PRIVATE src)
+target_include_directories(MyDesk PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(MyDesk PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(MyDesk PRIVATE
     Qt5::Widgets
-    user32 shell32 ole32 oleaut32 uuid shlwapi dwmapi
+    user32 shell32 ole32 oleaut32 uuid shlwapi dwmapi winhttp
 )
 
 if(MSVC)
@@ -54,13 +62,15 @@ add_executable(MyDeskTests
     src/appstate.h
     src/icondraw.cpp
     src/icondraw.h
+    src/updatemanager.cpp
+    src/updatemanager.h
 )
-target_include_directories(MyDeskTests PRIVATE src)
+target_include_directories(MyDeskTests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(MyDeskTests PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
     MYDESK_SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample-data"
 )
-target_link_libraries(MyDeskTests PRIVATE Qt5::Widgets user32 shell32 ole32 oleaut32 uuid)
+target_link_libraries(MyDeskTests PRIVATE Qt5::Widgets user32 shell32 ole32 oleaut32 uuid winhttp)
 if(MSVC)
     target_compile_options(MyDeskTests PRIVATE /utf-8 /W3 /MP)
 endif()
@@ -77,15 +87,16 @@ add_executable(MyDeskUiTests
     src/appstate.cpp src/appstate.h
     src/icondraw.cpp src/icondraw.h
     src/theme.h
+    src/updatemanager.cpp src/updatemanager.h
 )
-target_include_directories(MyDeskUiTests PRIVATE src)
+target_include_directories(MyDeskUiTests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(MyDeskUiTests PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
     MYDESK_SAMPLE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/sample-data"
 )
 target_link_libraries(MyDeskUiTests PRIVATE
     Qt5::Widgets Qt5::Test
-    user32 shell32 ole32 oleaut32 uuid shlwapi dwmapi
+    user32 shell32 ole32 oleaut32 uuid shlwapi dwmapi winhttp
 )
 if(MSVC)
     target_compile_options(MyDeskUiTests PRIVATE /utf-8 /W3 /MP)

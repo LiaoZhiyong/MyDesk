@@ -7,6 +7,7 @@
 #include "icondraw.h"
 #include "settingsoverlay.h"
 #include "theme.h"
+#include "updatemanager.h"
 
 #include <QAction>
 #include <QApplication>
@@ -15,6 +16,7 @@
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
@@ -30,6 +32,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
+#include <QPushButton>
 #include <QScreen>
 #include <QSettings>
 #include <QSet>
@@ -41,6 +44,7 @@
 #include <QThread>
 #include <QToolButton>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantAnimation>
 #include <QWindow>
 
@@ -224,6 +228,7 @@ void MainWindow::setupUi()
     m_overlay = new AddGroupOverlay(this);
     m_confirm = new ConfirmOverlay(this);
     m_settingsOverlay = new SettingsOverlay(this);
+    m_updateManager = new UpdateManager(QCoreApplication::applicationVersion(), this);
 
     setObjectName(QStringLiteral("mainWindow"));
     m_listView->setObjectName(QStringLiteral("appListView"));
@@ -248,6 +253,62 @@ void MainWindow::setupUi()
     connect(m_settingsOverlay, &SettingsOverlay::settingsChanged, this, &MainWindow::onSettingsChanged);
     connect(m_settingsOverlay, &SettingsOverlay::launchAtLoginRequested, this, &MainWindow::onLaunchAtLoginRequested);
     connect(m_settingsOverlay, &SettingsOverlay::launchModeRequested, this, &MainWindow::onLaunchModeRequested);
+    connect(m_settingsOverlay, &SettingsOverlay::autoUpdateCheckRequested, this, [this](bool enabled) {
+        m_state.autoCheckUpdate = enabled;
+        saveState();
+    });
+    connect(m_settingsOverlay, &SettingsOverlay::checkUpdateRequested, this, [this]() {
+        m_trayUpdateCheckPending = false;
+        m_updateManager->checkForUpdates(true);
+    });
+    connect(m_settingsOverlay, &SettingsOverlay::upgradeRequested, this, [this]() {
+        m_updateManager->startUpgrade(m_state.configPath);
+    });
+    connect(m_updateManager, &UpdateManager::stateChanged, this, &MainWindow::syncUpdateUi);
+    connect(m_updateManager, &UpdateManager::checkCompleted, this,
+            [this](bool updateAvailable, bool manual, const QString &message) {
+                if (updateAvailable && !manual) {
+                    const QString version = m_updateManager->release().version;
+                    if (version != m_notifiedUpdateVersion) {
+                        m_notifiedUpdateVersion = version;
+                        const QString notice = QStringLiteral("发现新版本 v%1，可在设置中升级").arg(version);
+                        showTransientStatus(notice);
+                        if (m_tray)
+                            m_tray->showMessage(QStringLiteral("MyDesk 新版本"), notice,
+                                                QSystemTrayIcon::Information, 5000);
+                    }
+                } else if (manual && m_trayUpdateCheckPending) {
+                    m_trayUpdateCheckPending = false;
+                    if (m_tray)
+                        m_tray->showMessage(QStringLiteral("MyDesk 更新检查"), message,
+                                            QSystemTrayIcon::Information, 5000);
+                    if (updateAvailable) {
+                        showWindowFromTray();
+                        onSettingsClicked();
+                    }
+                }
+            });
+    connect(m_updateManager, &UpdateManager::upgradeFailed, this, [this](const QString &message) {
+        const QString pageUrl = m_updateManager->release().pageUrl;
+        if (!pageUrl.isEmpty()) {
+            QMessageBox box(QMessageBox::Warning, QStringLiteral("在线升级失败"), message, QMessageBox::NoButton, this);
+            QPushButton *openPageBtn = box.addButton(QStringLiteral("打开下载页"), QMessageBox::AcceptRole);
+            box.addButton(QStringLiteral("关闭"), QMessageBox::RejectRole);
+            box.exec();
+            if (box.clickedButton() == openPageBtn)
+                QDesktopServices::openUrl(QUrl(pageUrl));
+        } else {
+            QMessageBox::warning(this, QStringLiteral("在线升级失败"), message);
+        }
+    });
+    connect(m_updateManager, &UpdateManager::upgradeReadyToQuit, this, [this]() {
+        if (m_windowStateSaveTimer) m_windowStateSaveTimer->stop();
+        flushWindowState();
+        m_quitting = true;
+        if (m_scanContext) m_scanContext->cancelled.store(true);
+        if (m_tray) m_tray->hide();
+        qApp->quit();
+    });
     connect(m_overlay, &AddGroupOverlay::closed, this, &MainWindow::onOverlayClosed);
     connect(m_confirm, &ConfirmOverlay::closed, this, &MainWindow::onOverlayClosed);
     connect(m_settingsOverlay, &SettingsOverlay::closed, this, &MainWindow::onOverlayClosed);
@@ -293,6 +354,15 @@ void MainWindow::setupTray()
     m_tray->setToolTip(QStringLiteral("MyDesk · 桌面抽屉"));
     m_trayMenu = new QMenu(this);
     QAction *showAction = m_trayMenu->addAction(QStringLiteral("显示 MyDesk"));
+    m_trayUpdateAction = m_trayMenu->addAction(QStringLiteral("检查更新"));
+    connect(m_trayUpdateAction, &QAction::triggered, this, [this]() {
+        if (m_updateManager->canUpgrade()) {
+            m_updateManager->startUpgrade(m_state.configPath);
+        } else {
+            m_trayUpdateCheckPending = true;
+            m_updateManager->checkForUpdates(true);
+        }
+    });
     m_trayMenu->addSeparator();
     QAction *openConfigAction = m_trayMenu->addAction(QStringLiteral("打开配置目录"));
     m_trayMenu->addSeparator();
@@ -902,7 +972,9 @@ void MainWindow::onAddGroupClicked()
 void MainWindow::onSettingsClicked()
 {
     if (anyOverlayOpen()) return;
-    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize, readLaunchAtLoginEnabled(), m_state.singleClickLaunch);
+    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize, readLaunchAtLoginEnabled(),
+                            m_state.singleClickLaunch, m_state.autoCheckUpdate);
+    syncUpdateUi();
     onOverlayOpened();
 }
 
@@ -918,6 +990,42 @@ void MainWindow::onLaunchModeRequested(bool singleClick)
 {
     m_state.singleClickLaunch = singleClick;
     saveState();
+}
+
+void MainWindow::syncUpdateUi()
+{
+    if (!m_updateManager) return;
+    const UpdateManager::State state = m_updateManager->state();
+    const bool busy = state == UpdateManager::State::Checking
+                      || state == UpdateManager::State::Downloading
+                      || state == UpdateManager::State::Installing;
+    if (m_settingsOverlay) {
+        m_settingsOverlay->setUpdateStatus(m_updateManager->statusText(), busy, m_updateManager->canUpgrade());
+    }
+    if (m_trayUpdateAction) {
+        m_trayUpdateAction->setEnabled(!busy);
+        m_trayUpdateAction->setText(m_updateManager->canUpgrade()
+                                        ? QStringLiteral("升级到 v%1").arg(m_updateManager->release().version)
+                                        : (state == UpdateManager::State::Checking
+                                               ? QStringLiteral("正在检查更新…")
+                                               : QStringLiteral("检查更新")));
+    }
+}
+
+void MainWindow::startAutoUpdateChecks()
+{
+    if (m_autoUpdateTimer) return;
+    m_autoUpdateTimer = new QTimer(this);
+    m_autoUpdateTimer->setInterval(6 * 60 * 60 * 1000);
+    connect(m_autoUpdateTimer, &QTimer::timeout, this, [this]() {
+        if (!m_quitting && m_state.autoCheckUpdate)
+            m_updateManager->checkForUpdates(false);
+    });
+    m_autoUpdateTimer->start();
+    QTimer::singleShot(3500, this, [this]() {
+        if (!m_quitting && m_state.autoCheckUpdate)
+            m_updateManager->checkForUpdates(false);
+    });
 }
 
 QString MainWindow::launchAtLoginCommand() const

@@ -701,6 +701,16 @@ int main(int argc, char *argv[])
                   QStringLiteral("settings: launch-at-login checkbox starts unchecked for isolated Run key"));
             check(overlay->launchModeCombo() && overlay->launchModeCombo()->currentIndex() == 0,
                   QStringLiteral("settings: launch mode defaults to double click"));
+            check(overlay->versionLabel() && overlay->versionLabel()->text().contains(QStringLiteral("1.0.0")),
+                  QStringLiteral("settings: current version label shows 1.0.0"));
+            check(overlay->autoCheckUpdateCheck() && overlay->autoCheckUpdateCheck()->isChecked()
+                      && overlay->checkUpdateButton() && overlay->upgradeButton()
+                      && !overlay->upgradeButton()->isVisible(),
+                  QStringLiteral("settings: update controls default to auto-check and no upgrade yet"));
+            overlay->setUpdateStatus(QStringLiteral("发现新版本 v9.9.9"), false, true);
+            check(overlay->upgradeButton()->isVisible() && overlay->upgradeButton()->isEnabled(),
+                  QStringLiteral("settings: upgrade button appears when update available"));
+            overlay->setUpdateStatus(QStringLiteral("当前已是最新版本"), false, false);
             check(overlay->fontCombo()->y() == overlay->fontSizeSpin()->y()
                       && overlay->fontSizeSpin()->width() == 84,
                   QStringLiteral("settings: font family and compact font size share one row"));

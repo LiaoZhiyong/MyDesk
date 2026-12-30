@@ -58,6 +58,7 @@ struct AppState {
     bool singleClickLaunch = false;        // false = double-click to launch, true = single-click
     QString fontFamily;                  // empty = default Segoe UI / Microsoft YaHei UI chain
     int fontSize = 12;                   // base pixel size (10-20); 12 matches the built-in layout
+    bool autoCheckUpdate = true;         // check GitHub Releases automatically after startup
     QString configPath;
     WindowPlacement placement;
 };
