@@ -118,10 +118,11 @@ dist/
 ├─ MyDesk.exe                 （约 400 KB，以实际构建为准）
 ├─ qt.conf                    Prefix = . / Plugins = .
 ├─ Qt5Core.dll / Qt5Gui.dll / Qt5Widgets.dll
-├─ libEGL.dll / libGLESv2.dll （Qt5Gui 的 ANGLE 依赖）
 ├─ platforms/qwindows.dll
 └─ styles/qwindowsvistastyle.dll
 ```
+
+不打包 `libEGL.dll` / `libGLESv2.dll`（ANGLE OpenGL 动态加载库）：MyDesk 仅使用 QWidget 光栅绘制与 GDI/DirectWrite 字体渲染，`Qt5Gui.dll` 也不静态链接这两个库；去掉后可省约 3.25 MiB 解压体积和约 1.3 MB ZIP 体积。仅当未来引入 `QOpenGLWidget` / QML / WebEngine 或强制 `QT_OPENGL=angle` 时才需放回。
 
 注意：本机 Qt 5.15.2 下直接运行 `windeployqt` 会补丁 `Qt5Core.dll` 等文件，导致部署版启动报 `0xC0000139`。当前 `dist/` 使用的是**未打补丁的原始 Qt DLL + `qt.conf`**，已验证可脱离 `PATH` 直接运行。重新部署时按同样方式从 `D:\Qt\5.15.2\msvc2019_64\bin` 与 `plugins` 复制文件即可。
 
@@ -135,7 +136,7 @@ dist/
 powershell -ExecutionPolicy Bypass -File scripts\package-release.ps1
 ```
 
-脚本会构建 Release、把新的 `MyDesk.exe` 复制到 `dist\`（保留 `dist\` 中原有的未补丁 Qt DLL，不调用 `windeployqt`），并将 `dist\` 根目录内容压缩为 `build\release-assets\MyDesk-windows-x64.zip`。随后提交并推送代码、推送 `vX.Y.Z` 标签，在 GitHub Releases 发布同标签的非草稿 Release 并上传 `MyDesk-windows-x64.zip` 附件（不要只依赖 GitHub 自动生成的 Source code zip，在线升级优先匹配 `MyDesk-windows-x64.zip`）。
+脚本会构建 Release，在 `build\release-stage\` 临时目录汇总 `dist\` 的 Qt 文件与最新 `MyDesk.exe`（自动剔除 `libEGL.dll` / `libGLESv2.dll`；本地 `dist\MyDesk.exe` 正在运行或被锁定时也不影响打包，可用 `-SkipDist` 完全不更新 `dist`），压缩为 `build\release-assets\MyDesk-windows-x64.zip`。全程保留未补丁 Qt DLL，不调用 `windeployqt`。随后提交并推送代码、推送 `vX.Y.Z` 标签，在 GitHub Releases 发布同标签的非草稿 Release 并上传 `MyDesk-windows-x64.zip` 附件（不要只依赖 GitHub 自动生成的 Source code zip，在线升级优先匹配 `MyDesk-windows-x64.zip`）。
 
 ## 实测数据（本机 Release）
 
