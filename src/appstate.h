@@ -84,7 +84,8 @@ QString createGroup(AppState &state, const QString &name, const QString &path);
 bool removeGroup(AppState &state, const QString &groupId);
 QString createGroupId();
 
-bool launchEntry(const AppEntry &entry, QString *error = nullptr);
+// On success, processId receives the spawned process PID (0 when shell associations do not expose one).
+bool launchEntry(const AppEntry &entry, QString *error = nullptr, quint32 *processId = nullptr);
 bool openFolder(const QString &path, QString *error = nullptr);
 bool openConfigDirectory(const AppState &state, QString *error = nullptr);
 

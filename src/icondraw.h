@@ -25,6 +25,7 @@ enum class IconId {
     Check,
     Trash,
     Drawer,
+    Hourglass,
 };
 
 void drawIcon(QPainter &p, IconId id, const QRectF &rect, const QColor &color,

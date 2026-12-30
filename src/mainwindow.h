@@ -100,6 +100,7 @@ private:
     void onGroupDeleteRequested(const QString &groupId);
     void onGroupDeleteConfirmed();
     void onAppActivated(const QString &appId);
+    void pollLaunchWatches();
     void onFolderActivated(const QString &path, const QString &name);
     void onEmptyAction(const QString &action);
     void onSearchChanged(const QString &text);
@@ -167,6 +168,12 @@ private:
     QSet<QString> m_rescanRequested;
     QTimer *m_watchHealthTimer = nullptr;
     QTimer *m_windowStateSaveTimer = nullptr;
+    struct LaunchWatch {
+        quint32 pid = 0;
+        qint64 startedMs = 0;
+    };
+    QHash<QString, LaunchWatch> m_launchWatches;
+    QTimer *m_launchWatchTimer = nullptr;
     qint64 m_nextScanGeneration = 0;
     std::shared_ptr<ScanContext> m_scanContext;
     int m_trayRetryCount = 0;

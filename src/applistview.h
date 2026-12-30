@@ -19,6 +19,8 @@ public:
     QString selectedKey() const;
     int visibleRowCount() const;
     void clearDoubleClickState();
+    void stopLaunchingApp(const QString &appId);
+    bool isAppLaunching(const QString &appId) const;
 
 signals:
     void appActivated(const QString &appId);

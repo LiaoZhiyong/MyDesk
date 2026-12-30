@@ -15,6 +15,7 @@
 #include <QSaveFile>
 #include <QSettings>
 #include <QSet>
+#include <QThread>
 #include <QUuid>
 
 #include <windows.h>
@@ -49,6 +50,51 @@ QString shellErrorText(const QString &prefix, INT_PTR code)
     return QStringLiteral("%1（系统错误码 %2）").arg(prefix).arg(static_cast<int>(code));
 }
 
+// Convert HICON via DrawIconEx into a freshly allocated 32bpp DIB section. Unlike GetDIBits on
+// an HICON's internal color bitmap (which may be partial, device-dependent or alpha-inconsistent),
+// DrawIconEx renders the complete icon with its alpha mask deterministically.
+QImage imageFromHIcon(HICON hIcon, int size)
+{
+    if (!hIcon || size <= 0) return QImage();
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = size;
+    bmi.bmiHeader.biHeight = -size; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = nullptr;
+    HDC screenDc = GetDC(nullptr);
+    HDC memDc = CreateCompatibleDC(screenDc);
+    HBITMAP dib = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    QImage result;
+    if (dib && bits && memDc) {
+        memset(bits, 0, static_cast<size_t>(size) * size * 4);
+        HBITMAP old = static_cast<HBITMAP>(SelectObject(memDc, dib));
+        if (DrawIconEx(memDc, 0, 0, hIcon, size, size, 0, nullptr, DI_NORMAL)) {
+            result = QImage(static_cast<uchar *>(bits), size, size, size * 4,
+                            QImage::Format_ARGB32_Premultiplied).copy();
+        }
+        SelectObject(memDc, old);
+        DeleteObject(dib);
+    }
+    if (memDc) DeleteDC(memDc);
+    if (screenDc) ReleaseDC(nullptr, screenDc);
+
+    if (!result.isNull()) {
+        bool anyAlpha = false;
+        for (int y = 0; y < result.height() && !anyAlpha; ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(result.constScanLine(y));
+            for (int x = 0; x < result.width(); ++x) {
+                if (qAlpha(line[x]) != 0) { anyAlpha = true; break; }
+            }
+        }
+        if (!anyAlpha) result = QImage();
+    }
+    return result;
+}
+
 QImage imageFromHBitmap(HBITMAP hbm)
 {
     if (!hbm) return QImage();
@@ -56,30 +102,44 @@ QImage imageFromHBitmap(HBITMAP hbm)
     if (!GetObjectW(hbm, sizeof(bmp), &bmp) || bmp.bmWidth <= 0 || bmp.bmHeight <= 0)
         return QImage();
 
+    // Draw into a zero-initialized 32bpp DIB section via BitBlt: avoids partial GetDIBits reads
+    // leaving uninitialized/black pixels in the destination QImage.
+    const int w = bmp.bmWidth, h = bmp.bmHeight;
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bmi.bmiHeader.biWidth = bmp.bmWidth;
-    bmi.bmiHeader.biHeight = -bmp.bmHeight;
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
 
-    QImage img(bmp.bmWidth, bmp.bmHeight, QImage::Format_ARGB32_Premultiplied);
+    void *bits = nullptr;
+    HDC screenDc = GetDC(nullptr);
+    HDC dstDc = CreateCompatibleDC(screenDc);
+    HDC srcDc = CreateCompatibleDC(screenDc);
+    HBITMAP dib = (dstDc && srcDc) ? CreateDIBSection(dstDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    QImage img;
+    if (dib && bits) {
+        HBITMAP oldDst = static_cast<HBITMAP>(SelectObject(dstDc, dib));
+        HBITMAP oldSrc = static_cast<HBITMAP>(SelectObject(srcDc, hbm));
+        if (oldDst && oldSrc && BitBlt(dstDc, 0, 0, w, h, srcDc, 0, 0, SRCCOPY)) {
+            img = QImage(static_cast<const uchar *>(bits), w, h, w * 4,
+                         QImage::Format_ARGB32_Premultiplied).copy();
+        }
+        if (oldSrc) SelectObject(srcDc, oldSrc);
+        if (oldDst) SelectObject(dstDc, oldDst);
+        DeleteObject(dib);
+    }
+    if (srcDc) DeleteDC(srcDc);
+    if (dstDc) DeleteDC(dstDc);
+    if (screenDc) ReleaseDC(nullptr, screenDc);
     if (img.isNull()) return QImage();
-
-    HDC hdc = GetDC(nullptr);
-    const int lines = GetDIBits(hdc, hbm, 0, static_cast<UINT>(bmp.bmHeight), img.bits(), &bmi, DIB_RGB_COLORS);
-    ReleaseDC(nullptr, hdc);
-    if (lines == 0) return QImage();
 
     bool anyAlpha = false;
     for (int y = 0; y < img.height() && !anyAlpha; ++y) {
         const QRgb *line = reinterpret_cast<const QRgb *>(img.constScanLine(y));
         for (int x = 0; x < img.width(); ++x) {
-            if (qAlpha(line[x]) != 0) {
-                anyAlpha = true;
-                break;
-            }
+            if (qAlpha(line[x]) != 0) { anyAlpha = true; break; }
         }
     }
     if (!anyAlpha) return QImage();
@@ -476,13 +536,7 @@ QImage extractStockFolderIcon()
     if (FAILED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | SHGSI_LARGEICON, &info)) || !info.hIcon)
         return QImage();
 
-    ICONINFO iconInfo{};
-    QImage img;
-    if (GetIconInfo(info.hIcon, &iconInfo)) {
-        img = imageFromHBitmap(iconInfo.hbmColor);
-        if (iconInfo.hbmColor) DeleteObject(iconInfo.hbmColor);
-        if (iconInfo.hbmMask) DeleteObject(iconInfo.hbmMask);
-    }
+    QImage img = imageFromHIcon(info.hIcon, GetSystemMetrics(SM_CXICON));
     DestroyIcon(info.hIcon);
     return img;
 }
@@ -498,10 +552,21 @@ QImage folderIconFor(const QString &path)
         if (it != cache.constEnd() && !it->isNull()) return it.value();
     }
 
-    // Use the system shell's own folder icon (256px source), falling back to the stock
-    // SIID_FOLDER icon only if the item cannot be parsed.
-    QImage img = extractShellIcon(path, 256);
-    if (img.isNull()) img = extractStockFolderIcon();
+    // Use the system shell's own folder icon (256px source). Right after worker threads
+    // initialize COM, the first few shell image extractions can fail transiently; retry with a
+    // short backoff so cold-start rows do not end up with a different fallback icon style.
+    QImage img;
+    for (int attempt = 0; attempt < 4 && img.isNull(); ++attempt) {
+        if (attempt > 0) QThread::msleep(40);
+        img = extractShellIcon(path, 256);
+    }
+    if (img.isNull()) {
+        // Shared stock fallback (cached once) keeps all fallback folders visually consistent.
+        static QImage sharedStockIcon;
+        QMutexLocker locker(&mutex);
+        if (sharedStockIcon.isNull()) sharedStockIcon = extractStockFolderIcon();
+        img = sharedStockIcon;
+    }
     if (!img.isNull()) {
         QMutexLocker locker(&mutex);
         if (cache.size() > 512) cache.clear();
@@ -785,8 +850,9 @@ bool removeGroup(AppState &state, const QString &groupId)
     return false;
 }
 
-bool launchEntry(const AppEntry &entry, QString *error)
+bool launchEntry(const AppEntry &entry, QString *error, quint32 *processId)
 {
+    if (processId) *processId = 0;
     QString file = entry.filePath;
     bool usedTarget = false;
     if (!QFileInfo::exists(file) && !entry.target.isEmpty() && QFileInfo::exists(entry.target)) {
@@ -810,16 +876,23 @@ bool launchEntry(const AppEntry &entry, QString *error)
         workDir = QFileInfo(file).absolutePath();
     const QString nativeWorkDir = QDir::toNativeSeparators(workDir);
 
-    const HINSTANCE result = ShellExecuteW(
-        nullptr, L"open",
-        reinterpret_cast<LPCWSTR>(nativeFile.utf16()),
-        params.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(params.utf16()),
-        nativeWorkDir.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(nativeWorkDir.utf16()),
-        SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(result) <= 32) {
-        if (error) *error = shellErrorText(QStringLiteral("系统无法启动该应用"), reinterpret_cast<INT_PTR>(result));
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"open";
+    sei.lpFile = reinterpret_cast<LPCWSTR>(nativeFile.utf16());
+    sei.lpParameters = params.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(params.utf16());
+    sei.lpDirectory = nativeWorkDir.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(nativeWorkDir.utf16());
+    sei.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&sei) || reinterpret_cast<INT_PTR>(sei.hInstApp) <= 32) {
+        if (sei.hProcess) CloseHandle(sei.hProcess);
+        if (error) *error = shellErrorText(QStringLiteral("系统无法启动该应用"),
+                                          reinterpret_cast<INT_PTR>(sei.hInstApp));
         return false;
     }
+    if (processId && sei.hProcess)
+        *processId = static_cast<quint32>(GetProcessId(sei.hProcess));
+    if (sei.hProcess) CloseHandle(sei.hProcess);
     return true;
 }
 

@@ -152,6 +152,7 @@ int main(int argc, char *argv[])
         doubleClickWidget(&view, QPoint(120, 56));
         QTest::qWait(30);
         check(appCount == 1 && lastAppId.endsWith(QStringLiteral("Google Chrome.lnk"), Qt::CaseInsensitive), QStringLiteral("view: dblclick first row emits appActivated"));
+        view.stopLaunchingApp(lastAppId); // standalone view has no MainWindow launch watcher
 
         // folder row is index 6 inside the first group
         doubleClickWidget(&view, QPoint(120, 32 + 3 + 6 * 42 + 21));
@@ -181,6 +182,7 @@ int main(int argc, char *argv[])
         doubleClickWidget(&view, QPoint(55, 32 + 8 + 41));
         QTest::qWait(30);
         check(appCount == 2, QStringLiteral("view: grid dblclick launches app"));
+        view.stopLaunchingApp(lastAppId);
         doubleClickWidget(&view, QPoint(256, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(folderCount == 2, QStringLiteral("view: grid dblclick opens folder"));
@@ -192,6 +194,7 @@ int main(int argc, char *argv[])
         doubleClickWidget(&view, QPoint(438, 32 + 8 + 41));
         QTest::qWait(30);
         check(appCount == 3, QStringLiteral("flow grid: 500px width moves item 4 into first row, column 5"));
+        view.stopLaunchingApp(lastAppId);
         doubleClickWidget(&view, QPoint(150, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(folderCount == 3 && lastFolderName == QStringLiteral("会议与汇报"),
@@ -204,6 +207,7 @@ int main(int argc, char *argv[])
         doubleClickWidget(&view, QPoint(52, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(appCount == 4, QStringLiteral("flow grid: 380px width reflows item 4 to row 2, column 1"));
+        view.stopLaunchingApp(lastAppId);
         doubleClickWidget(&view, QPoint(236, 32 + 8 + 104 + 50));
         QTest::qWait(30);
         check(folderCount == 4 && lastFolderName == QStringLiteral("会议与汇报"),
@@ -226,10 +230,26 @@ int main(int argc, char *argv[])
         QTest::qWait(30);
         check(folderCount == foldersBeforeSingle + 1, QStringLiteral("view: single click opens folder when enabled"));
         doubleClickWidget(&view, QPoint(120, 56));
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
         QTest::qWait(30);
-        check(appCount == appsBeforeSingle + 2,
-              QStringLiteral("view: double click in single-click mode does not activate twice"));
+        check(appCount == appsBeforeSingle + 1,
+              QStringLiteral("view: launching mask blocks repeat click/double-click activations"));
         state.singleClickLaunch = false;
+
+        // after clearing the mask, activation works again; launching hourglass mask paints and clears
+        view.stopLaunchingApp(lastAppId);
+        QTest::qWait(120);
+        doubleClickWidget(&view, QPoint(120, 56));
+        QTest::qWait(30);
+        check(view.isAppLaunching(lastAppId), QStringLiteral("launch-mask: activating an app shows its hourglass mask"));
+        const QImage maskedShot = view.grab().toImage();
+        view.stopLaunchingApp(lastAppId);
+        QTest::qWait(30);
+        const QImage idleShot = view.grab().toImage();
+        const QPoint iconCenter(28, 56);
+        check(!view.isAppLaunching(lastAppId) &&
+                  (maskedShot.pixelColor(iconCenter) != idleShot.pixelColor(iconCenter)),
+              QStringLiteral("launch-mask: hourglass overlay paints on icon and clears when stopped"));
 
         // group header view-toggle button emits groupViewToggleRequested without collapsing
         viewToggleGroupId.clear();
@@ -1062,6 +1082,22 @@ int main(int argc, char *argv[])
                               Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&view, &orphanDbl);
         check(activated == 1, QStringLiteral("dblclick-guard: DblClick without preceding row press is ignored"));
+
+        view.stopLaunchingApp(QStringLiteral("app0"));
+        view.clearDoubleClickState();
+        QTest::qWait(240);
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        QTest::qWait(110);
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        check(activated == 2, QStringLiteral("dblclick-interval: two clicks within 200ms launch"));
+
+        view.stopLaunchingApp(QStringLiteral("app0"));
+        view.clearDoubleClickState();
+        QTest::qWait(240);
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        QTest::qWait(240);
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        check(activated == 2, QStringLiteral("dblclick-interval: second click after 200ms does not launch"));
         view.hide();
 
         QWidget host;

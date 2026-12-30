@@ -106,6 +106,43 @@ QString settingsRunKeyPath()
 {
     return QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 }
+
+constexpr int kLaunchMinVisibleMs = 700;
+constexpr int kLaunchFallbackMs = 2000;
+constexpr int kLaunchMaxMs = 8000;
+
+struct ProcessWindowSearch {
+    DWORD pid = 0;
+    bool found = false;
+};
+
+BOOL CALLBACK findProcessWindowProc(HWND hwnd, LPARAM lParam)
+{
+    auto *search = reinterpret_cast<ProcessWindowSearch *>(lParam);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != search->pid || !IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr)
+        return TRUE;
+    if (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    search->found = true;
+    return FALSE;
+}
+
+bool processHasVisibleWindow(quint32 pid)
+{
+    ProcessWindowSearch search{static_cast<DWORD>(pid), false};
+    EnumWindows(findProcessWindowProc, reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+bool isProcessRunning(quint32 pid)
+{
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+    if (!process) return true; // cannot query: fall back to timeout/window checks
+    const DWORD waitResult = WaitForSingleObject(process, 0);
+    CloseHandle(process);
+    return waitResult != WAIT_OBJECT_0;
+}
 }
 
 struct MainWindow::ScanContext {
@@ -167,6 +204,10 @@ MainWindow::MainWindow(const QString &configPath, bool enableTray, QWidget *pare
         if (m_rememberWindowPlacement && m_placementReady && !m_quitting && isVisible())
             flushWindowState();
     });
+
+    m_launchWatchTimer = new QTimer(this);
+    m_launchWatchTimer->setInterval(120);
+    connect(m_launchWatchTimer, &QTimer::timeout, this, &MainWindow::pollLaunchWatches);
 
     applyAppearance();
     applyAlwaysOnTop(m_state.pinned);
@@ -1048,11 +1089,51 @@ void MainWindow::onGroupDeleteConfirmed()
 
 void MainWindow::onAppActivated(const QString &appId)
 {
-    if (anyOverlayOpen()) return;
+    if (anyOverlayOpen()) {
+        m_listView->stopLaunchingApp(appId);
+        return;
+    }
     AppEntry *app = Backend::findAppMutable(m_state, appId);
-    if (!app) return;
+    if (!app) {
+        m_listView->stopLaunchingApp(appId);
+        return;
+    }
+    // Second line of defence against duplicate launches while a previous start is pending.
+    if (m_launchWatches.contains(appId)) return;
     QString error;
-    if (!Backend::launchEntry(*app, &error)) showTransientStatus(error);
+    quint32 pid = 0;
+    if (!Backend::launchEntry(*app, &error, &pid)) {
+        m_listView->stopLaunchingApp(appId);
+        showTransientStatus(error);
+        return;
+    }
+    LaunchWatch watch;
+    watch.pid = pid;
+    watch.startedMs = QDateTime::currentMSecsSinceEpoch();
+    m_launchWatches.insert(appId, watch);
+    if (!m_launchWatchTimer->isActive()) m_launchWatchTimer->start();
+}
+
+void MainWindow::pollLaunchWatches()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = m_launchWatches.begin(); it != m_launchWatches.end();) {
+        const qint64 elapsed = now - it.value().startedMs;
+        const quint32 pid = it.value().pid;
+        bool done = (elapsed >= kLaunchMaxMs);
+        if (!done && pid != 0 && elapsed >= kLaunchMinVisibleMs && processHasVisibleWindow(pid))
+            done = true;
+        if (!done && (pid == 0 || !isProcessRunning(pid)) && elapsed >= kLaunchFallbackMs)
+            done = true;
+
+        if (done) {
+            m_listView->stopLaunchingApp(it.key());
+            it = m_launchWatches.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (m_launchWatches.isEmpty()) m_launchWatchTimer->stop();
 }
 
 void MainWindow::onFolderActivated(const QString &path, const QString &name)

@@ -13,6 +13,7 @@
 #include <QSet>
 #include <QTextLayout>
 #include <QTextOption>
+#include <QTimer>
 #include <QToolTip>
 #include <QVariantAnimation>
 #include <QVector>
@@ -32,6 +33,10 @@ QString dirRowKey(const QString &groupId, const QString &name)
 {
     return groupId + QStringLiteral("::dir::") + name;
 }
+
+// Custom double-click window (tighter than the Windows default ~500ms): two releases on the
+// same row within 200ms trigger launch. Native MouseButtonDblClick is consumed separately.
+constexpr qint64 kRowDoubleClickMs = 200;
 
 QColor hueTextColor(const QString &seed)
 {
@@ -428,11 +433,14 @@ struct AppListView::Private {
     QString flashRowKey;
     qreal flashOpacity = 0.0;
     QVariantAnimation *flashAnim = nullptr;
+    QHash<QString, QString> launchingRows; // row key -> app id
     int hoverSection = -1;
     bool hoverOpen = false;
     bool hoverDelete = false;
     bool hoverView = false;
     QString pressedRowKey;
+    QString lastRowClickKey;      // first click of a pending double-click pair
+    qint64 lastRowClickMs = 0;
     int headerPressSection = -1;
     QPointF headerPressPos;
     QPointF headerDragOffset;
@@ -729,7 +737,7 @@ struct AppListView::Private {
     void paintListRow(QPainter &p, const Theme::Colors &c, const Section &s, const Row &row, const QRectF &r);
     void paintGridRow(QPainter &p, const Theme::Colors &c, const Section &s, const Row &row, const QRectF &r);
     void paintScrollbar(QPainter &p, const Theme::Colors &c);
-    void paintAppTile(QPainter &p, const QRectF &tile, const AppEntry &app, bool grid);
+    void paintAppTile(QPainter &p, const QRectF &tile, const AppEntry &app, bool grid, bool launching);
     void paintFolderTile(QPainter &p, const QRectF &tile, bool grid, const DirEntry &dir);
 
     void updateHover(const QPointF &wt);
@@ -1010,7 +1018,7 @@ void AppListView::Private::rebuild()
 // Painting
 // ---------------------------------------------------------------------------
 
-void AppListView::Private::paintAppTile(QPainter &p, const QRectF &tile, const AppEntry &app, bool grid)
+void AppListView::Private::paintAppTile(QPainter &p, const QRectF &tile, const AppEntry &app, bool grid, bool launching)
 {
     const int tileSize = grid ? 48 : 36;
     // Every icon, opaque or transparent, low-res or high-res, is normalized into the same
@@ -1023,7 +1031,6 @@ void AppListView::Private::paintAppTile(QPainter &p, const QRectF &tile, const A
 
     p.save();
     if (!app.icon.isNull()) {
-        Q_UNUSED(contentRect);
         const QPixmap pm = shadowedIcon(app.icon, contentSize, app.iconOpaque, grid ? 12.0 : 9.0);
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
         p.drawPixmap(tileX - kIconShadowPad, tileY - kIconShadowPad, pm);
@@ -1034,6 +1041,21 @@ void AppListView::Private::paintAppTile(QPainter &p, const QRectF &tile, const A
         p.setPen(hueTextColor(app.id));
         const QString initial = app.name.left(1).toUpper();
         p.drawText(tileRect, Qt::AlignCenter, initial);
+    }
+    if (launching) {
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(12, 18, 16, 132)); // dark translucent veil dims the app icon
+        p.drawRoundedRect(contentRect, grid ? 10.0 : 8.0, grid ? 10.0 : 8.0);
+
+        const qreal badgeSize = grid ? 26.0 : 22.0;
+        const QRectF badgeRect(contentRect.center().x() - badgeSize / 2.0,
+                               contentRect.center().y() - badgeSize / 2.0,
+                               badgeSize, badgeSize);
+        p.setBrush(QColor(248, 250, 249, 240));
+        p.drawEllipse(badgeRect);
+        drawIcon(p, IconId::Hourglass, badgeRect.adjusted(3.5, 3.5, -3.5, -3.5),
+                 QColor(24, 32, 28), 2.1, false); // dark hourglass glyph
     }
     p.restore();
 }
@@ -1214,7 +1236,7 @@ void AppListView::Private::paintListRow(QPainter &p, const Theme::Colors &c, con
     }
 
     const QRectF iconRect(r.left() + 10.0, r.center().y() - 18.0, 36.0, 36.0);
-    if (row.kind == RowKind::App) paintAppTile(p, iconRect, row.app, false);
+    if (row.kind == RowKind::App) paintAppTile(p, iconRect, row.app, false, launchingRows.contains(row.key));
     else paintFolderTile(p, iconRect, false, row.dir);
 
     const qreal textX = iconRect.right() + 10.0;
@@ -1270,7 +1292,7 @@ void AppListView::Private::paintGridRow(QPainter &p, const Theme::Colors &c, con
     const qreal iconX = r.center().x() - 24.0;
     const qreal iconTop = r.y() + 7.0;
     const QRectF tile(iconX, iconTop, 48.0, 48.0);
-    if (row.kind == RowKind::App) paintAppTile(p, tile, row.app, true);
+    if (row.kind == RowKind::App) paintAppTile(p, tile, row.app, true, launchingRows.contains(row.key));
     else paintFolderTile(p, tile, true, row.dir);
 
     const QFont nameFont = Theme::font(12, QFont::Normal);
@@ -1506,8 +1528,17 @@ void AppListView::Private::selectKey(const QString &key)
 
 void AppListView::Private::activateRow(const Row &row)
 {
-    if (row.kind == RowKind::App) emit q->appActivated(row.app.id);
-    else emit q->folderActivated(row.dir.path, row.dir.name);
+    if (row.kind == RowKind::App) {
+        // Ignore repeat activations while the launching mask is up (mouse, double-click or Enter).
+        if (launchingRows.contains(row.key)) return;
+        launchingRows.insert(row.key, row.app.id);
+        q->update();
+        // Safety net: never leave the hourglass mask stuck if the launch handler never clears it.
+        QTimer::singleShot(10000, q, [this, appId = row.app.id]() { q->stopLaunchingApp(appId); });
+        emit q->appActivated(row.app.id);
+    } else {
+        emit q->folderActivated(row.dir.path, row.dir.name);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1589,12 +1620,33 @@ void AppListView::clearDoubleClickState()
 {
     d->resetFlash();
     d->pressedRowKey.clear();
+    d->lastRowClickKey.clear();
+    d->lastRowClickMs = 0;
     d->headerPressSection = -1;
     d->headerDragging = false;
     d->headerDragSection = -1;
     d->headerDropIndex = -1;
     d->draggingThumb = false;
     update();
+}
+
+void AppListView::stopLaunchingApp(const QString &appId)
+{
+    bool removed = false;
+    for (auto it = d->launchingRows.begin(); it != d->launchingRows.end();) {
+        if (it.value() == appId) {
+            it = d->launchingRows.erase(it);
+            removed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (removed) update();
+}
+
+bool AppListView::isAppLaunching(const QString &appId) const
+{
+    return d->launchingRows.values().contains(appId);
 }
 
 void AppListView::paintEvent(QPaintEvent *event)
@@ -1779,6 +1831,32 @@ void AppListView::mouseReleaseEvent(QMouseEvent *event)
                 }
             }
         }
+    } else {
+        // Double-click mode: pair two releases on the same row within 200ms ourselves instead of
+        // relying on the OS MouseButtonDblClick interval (which defaults to ~500ms).
+        d->pressedRowKey.clear();
+        const QPointF wt(event->pos());
+        if (d->empty.mode == Private::EmptyMode::None &&
+            !(d->thumbVisible && d->thumbHitRect().contains(wt)) &&
+            d->headerIndexAt(wt) < 0 && d->emptyGroupBtnAt(wt) < 0) {
+            Private::Row *row = d->rowAt(wt);
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (row && !d->lastRowClickKey.isEmpty() && row->key == d->lastRowClickKey &&
+                now - d->lastRowClickMs <= kRowDoubleClickMs) {
+                d->lastRowClickKey.clear();
+                d->lastRowClickMs = 0;
+                d->selectKey(row->key);
+                d->pulseFlash(row->key);
+                Private::Row copy = *row;
+                d->activateRow(copy);
+            } else {
+                d->lastRowClickKey = row ? row->key : QString();
+                d->lastRowClickMs = row ? now : 0;
+            }
+        } else {
+            d->lastRowClickKey.clear();
+            d->lastRowClickMs = 0;
+        }
     }
     d->fadeFlash();
     QWidget::mouseReleaseEvent(event);
@@ -1786,27 +1864,10 @@ void AppListView::mouseReleaseEvent(QMouseEvent *event)
 
 void AppListView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    // Consume the pending press key once so a second, unaccompanied DblClick cannot re-fire.
-    const QString pressedKey = d->pressedRowKey;
+    // Double-click launch is handled by the 200ms release-pair logic in mouseReleaseEvent;
+    // consume native DblClick here so it neither fires early nor clears the pending pair.
     d->pressedRowKey.clear();
-    if (d->state && d->state->singleClickLaunch) return;
-    if (event->button() != Qt::LeftButton) {
-        QWidget::mouseDoubleClickEvent(event);
-        return;
-    }
-    const QPointF wt(event->pos());
-    if (d->empty.mode != Private::EmptyMode::None) return;
-    if (d->thumbVisible && d->thumbHitRect().contains(wt)) return;
-
-    if (d->headerIndexAt(wt) >= 0) return;
-    if (d->emptyGroupBtnAt(wt) >= 0) return;
-
-    Private::Row *row = d->rowAt(wt);
-    if (!row || pressedKey.isEmpty() || row->key != pressedKey) return;
-    d->selectKey(row->key);
-    d->pulseFlash(row->key);
-    Private::Row copy = *row;
-    d->activateRow(copy);
+    if (event->button() != Qt::LeftButton) QWidget::mouseDoubleClickEvent(event);
 }
 
 void AppListView::enterEvent(QEvent *event)
@@ -1822,6 +1883,8 @@ void AppListView::leaveEvent(QEvent *event)
     Q_UNUSED(event);
     QToolTip::hideText();
     d->pressedRowKey.clear();
+    d->lastRowClickKey.clear();
+    d->lastRowClickMs = 0;
     d->pointerInside = false;
     d->hoverRowKey.clear();
     d->hoverSection = -1;

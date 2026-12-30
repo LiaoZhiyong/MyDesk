@@ -226,6 +226,24 @@ void drawIcon(QPainter &p, IconId id, const QRectF &rect, const QColor &color,
         p.drawLine(QPointF(12.0, 13.5), QPointF(12.0, 20.0));
         break;
     }
+    case IconId::Hourglass: {
+        QPainterPath left, right;
+        left.moveTo(7.0, 3.0);
+        left.lineTo(7.0, 7.0);
+        left.lineTo(12.0, 12.0);
+        left.lineTo(7.0, 17.0);
+        left.lineTo(7.0, 21.0);
+        right.moveTo(17.0, 3.0);
+        right.lineTo(17.0, 7.0);
+        right.lineTo(12.0, 12.0);
+        right.lineTo(17.0, 17.0);
+        right.lineTo(17.0, 21.0);
+        p.drawLine(QPointF(5.0, 3.0), QPointF(19.0, 3.0));
+        p.drawLine(QPointF(5.0, 21.0), QPointF(19.0, 21.0));
+        p.drawPath(left);
+        p.drawPath(right);
+        break;
+    }
     }
 
     p.restore();
