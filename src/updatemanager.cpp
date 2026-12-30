@@ -84,10 +84,10 @@ HttpResult httpGet(const QString &urlString, const QByteArray &extraHeaders,
     WinHttpHandle request;
     const DWORD flags = (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0)
                             ? WINHTTP_FLAG_SECURE : 0;
-    const wchar_t *acceptTypes[] = {L"application/json", L"application/zip",
-                                    L"application/octet-stream", L"*/*", nullptr};
+    // Pass nullptr acceptTypes so the explicit Accept header in extraHeaders is used
+    // verbatim (otherwise GitHub's asset endpoint returns JSON metadata instead of octet-stream).
     request.h = WinHttpOpenRequest(connection.h, L"GET", pathPart.toStdWString().c_str(),
-                                   nullptr, WINHTTP_NO_REFERER, acceptTypes, flags);
+                                   nullptr, WINHTTP_NO_REFERER, nullptr, flags);
     if (!request.h) {
         result.error = QStringLiteral("无法创建网络请求（%1）。").arg(GetLastError());
         return result;
