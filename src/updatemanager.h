@@ -28,7 +28,8 @@ public:
         QString notes;
         QString pageUrl;
         QString assetName;
-        QString assetUrl;
+        QString assetUrl;       // browser_download_url (fallback / web download)
+        QString apiAssetUrl;    // GitHub API asset URL; avoids github.com web DNS issues
         QString sha256;        // lowercase hex digest, empty when GitHub provides none
         qint64 assetSize = 0;
     };

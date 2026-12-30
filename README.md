@@ -67,7 +67,7 @@
   - 版本号统一由 `CMakeLists.txt` 的 `project(MyDesk VERSION x.y.z)` 定义，写入生成的 `version.h`、Windows exe 版本资源与 `MyDesk.exe --version`；设置弹窗标题下方显示 `版本 vX.Y.Z`。
   - 启动 3.5 秒后自动检查 GitHub 最新 Release（每 6 小时复查一次，可在设置页“自动检查更新”或配置 `autoCheckUpdate` 关闭），也可从设置页“检查更新”或托盘右键菜单手动检查；命令行 `MyDesk.exe --check-update` 可直接输出检测结果。
   - 网络层使用系统原生 **WinHTTP**（Windows TLS / Schannel 与系统代理），便携包无需额外分发 Qt5Network 或 OpenSSL DLL。版本比较按数字段进行（忽略标签 `v` 前缀）。
-  - 发现新版本时设置页显示“立即升级”按钮，托盘菜单项变为“升级到 vX.Y.Z”，并给出底部状态提示/托盘气泡（同一版本每次运行只提示一次）。下载 zip 到临时目录后校验文件大小与 GitHub 提供的 SHA256 `digest`（若有），再启动独立的隐藏 PowerShell 脚本，由主程序保存配置退出、脚本等待进程结束后解压覆盖程序文件并携带原 `--config` 参数重启。升级日志写入 `%TEMP%\MyDesk-update.log`；若目录无写权限或下载失败，可一键打开 Release 页面手动下载。
+  - 发现新版本时设置页显示“立即升级”按钮，托盘菜单项变为“升级到 vX.Y.Z”，并给出底部状态提示/托盘气泡（同一版本每次运行只提示一次）。下载 zip 到临时目录（优先使用 `api.github.com` 资产下载地址跳转 CDN，避免 `github.com` 网页域名解析异常，后备 `browser_download_url`），校验文件大小与 GitHub 提供的 SHA256 `digest`（若有），再启动独立的隐藏 PowerShell 脚本，由主程序保存配置退出、脚本等待进程结束后解压覆盖程序文件并携带原 `--config` 参数重启。升级日志写入 `%TEMP%\MyDesk-update.log`；若目录无写权限或下载失败，可一键打开 Release 页面手动下载。
   - 升级只替换程序目录中的便携文件，不修改 `%APPDATA%\MyDesk\config.json` 或自定义配置文件；Release 便携包附件固定命名为 `MyDesk-windows-x64.zip`（也兼容任意 `.zip` 附件作为后备）。
   - **启动加速与临时优先级提升**：进程入口立即将进程优先级临时提升为 `HIGH_PRIORITY_CLASS`、主线程提升为 `THREAD_PRIORITY_ABOVE_NORMAL`（Windows 登录启动项仍由 Explorer 按自身顺序拉起，应用无法靠 Run 键值改变系统枚举先后，只能从进程调度优先级与自身耗时优化）；窗口先显示、首轮各分组目录在后台并行扫描，托盘延后到事件循环下一轮创建，设置页系统字体列表延迟到首次打开时才枚举。首轮扫描完成（或最长 8 秒兜底）即恢复原进程优先级与主线程普通优先级，驻留后不占用高优先级；本机真实 7 个映射目录实测首窗可见从约 998–1118ms 降到约 527–553ms
 - **空状态**：首次运行无分组时的引导、搜索无结果、新建空分组提示与失效映射目录提示

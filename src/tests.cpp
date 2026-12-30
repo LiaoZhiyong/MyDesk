@@ -599,7 +599,7 @@ int main(int argc, char *argv[])
             "html_url": "https://github.com/LiaoZhiyong/MyDesk/releases/tag/v1.2.3",
             "assets": [
                 {"name": "notes.txt", "size": 10, "browser_download_url": "https://example/notes.txt"},
-                {"name": "MyDesk-windows-x64.zip", "size": 123456,
+                {"name": "MyDesk-windows-x64.zip", "id": 969625810, "size": 123456,
                  "browser_download_url": "https://example/MyDesk-windows-x64.zip",
                  "digest": "sha256:ABCDEF1234"}
             ]
@@ -612,6 +612,8 @@ int main(int argc, char *argv[])
                   && release.assetSize == 123456,
               QStringLiteral("preferred windows zip asset selected"));
         check(release.sha256 == QStringLiteral("abcdef1234"), QStringLiteral("sha256 digest normalized"));
+        check(release.apiAssetUrl == QStringLiteral("https://api.github.com/repos/LiaoZhiyong/MyDesk/releases/assets/969625810"),
+              QStringLiteral("api asset download endpoint constructed from asset id"));
 
         const auto invalid = UpdateManager::parseReleaseJson(QByteArray("{\"tag_name\":\"latest\"}"), &error);
         check(!invalid.valid && !error.isEmpty(), QStringLiteral("invalid release tag rejected"));

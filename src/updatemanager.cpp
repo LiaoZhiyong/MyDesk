@@ -329,6 +329,11 @@ UpdateManager::ReleaseInfo UpdateManager::parseReleaseJson(const QByteArray &jso
         const QJsonObject asset = assets.at(assetIndex).toObject();
         info.assetName = asset.value(QStringLiteral("name")).toString();
         info.assetUrl = asset.value(QStringLiteral("browser_download_url")).toString();
+        const qint64 assetId = asset.value(QStringLiteral("id")).toVariant().toLongLong();
+        if (assetId > 0) {
+            info.apiAssetUrl = QStringLiteral("https://api.github.com/repos/LiaoZhiyong/MyDesk/releases/assets/%1")
+                                   .arg(assetId);
+        }
         info.assetSize = static_cast<qint64>(asset.value(QStringLiteral("size")).toDouble());
         QString digest = asset.value(QStringLiteral("digest")).toString().trimmed();
         if (digest.startsWith(QStringLiteral("sha256:"), Qt::CaseInsensitive))
@@ -406,7 +411,6 @@ void UpdateManager::applyCheckResult(const ReleaseInfo &info, const QString &err
         return;
     }
 
-    m_release = ReleaseInfo();
     const QString msg = QStringLiteral("当前已是最新版本（v%1）").arg(m_currentVersion);
     setState(State::UpToDate, msg, 0);
     emit checkCompleted(false, manual, msg);
@@ -461,7 +465,8 @@ void UpdateManager::startUpgrade(const QString &configPath)
         }
 
         int lastPercent = -1;
-        HttpResult res = httpGet(target.assetUrl, QByteArray(),
+        const QString downloadUrl = target.apiAssetUrl.isEmpty() ? target.assetUrl : target.apiAssetUrl;
+        HttpResult res = httpGet(downloadUrl, QByteArray("Accept: application/octet-stream\r\n"),
                                  *cancelToken,
                                  [&](const char *data, int len, qint64 received) {
                                      if (zipFile.write(data, len) != len) return false;
