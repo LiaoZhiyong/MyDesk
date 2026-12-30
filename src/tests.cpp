@@ -94,6 +94,7 @@ AppState populatedState(const QString &configPath)
     state.configPath = configPath;
     state.viewMode = ViewMode::Grid;
     state.pinned = true;
+    state.singleClickLaunch = true;
     state.fontFamily = QStringLiteral("KeepFont");
     state.fontSize = 15;
     Group g;
@@ -110,6 +111,7 @@ bool unchangedState(const AppState &state, const AppState &snapshot)
     return state.configPath == snapshot.configPath &&
            state.viewMode == snapshot.viewMode &&
            state.pinned == snapshot.pinned &&
+           state.singleClickLaunch == snapshot.singleClickLaunch &&
            state.fontFamily == snapshot.fontFamily &&
            state.fontSize == snapshot.fontSize &&
            state.groups.size() == snapshot.groups.size() &&
@@ -176,6 +178,7 @@ int main(int argc, char *argv[])
         state.configPath = QDir(tempDir).filePath(QStringLiteral("roundtrip.json"));
         state.viewMode = ViewMode::Grid;
         state.pinned = true;
+        state.singleClickLaunch = true;
         state.groups[0].viewMode = ViewMode::Grid;
         state.groups[1].viewMode = ViewMode::List;
         const QString newId = Backend::createGroup(state, QStringLiteral("日常工具"), QDir(tempDir).filePath(QStringLiteral("daily")));
@@ -202,6 +205,7 @@ int main(int argc, char *argv[])
               QStringLiteral("new group path persisted"));
         check(reloaded.viewMode == ViewMode::Grid && reloaded.pinned,
               QStringLiteral("view/pinned persisted"));
+        check(reloaded.singleClickLaunch, QStringLiteral("launchMode persisted"));
         check(reloaded.groups[0].viewMode == ViewMode::Grid &&
                   reloaded.groups[1].viewMode == ViewMode::List,
               QStringLiteral("per-group view modes persisted independently"));

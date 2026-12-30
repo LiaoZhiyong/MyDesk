@@ -210,8 +210,26 @@ int main(int argc, char *argv[])
               QStringLiteral("flow grid: 380px width reflows folder to row 2, column 3"));
 
         view.resize(420, 600);
+        for (Group &g : state.groups) g.viewMode = ViewMode::List;
+        view.configure(QString());
         QTest::qWait(60);
         QCoreApplication::processEvents();
+
+        // single-click launch mode: one click activates rows, double click does not re-fire
+        state.singleClickLaunch = true;
+        const int appsBeforeSingle = appCount;
+        const int foldersBeforeSingle = folderCount;
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 56));
+        QTest::qWait(30);
+        check(appCount == appsBeforeSingle + 1, QStringLiteral("view: single click launches app when enabled"));
+        QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(120, 32 + 3 + 6 * 42 + 21));
+        QTest::qWait(30);
+        check(folderCount == foldersBeforeSingle + 1, QStringLiteral("view: single click opens folder when enabled"));
+        doubleClickWidget(&view, QPoint(120, 56));
+        QTest::qWait(30);
+        check(appCount == appsBeforeSingle + 2,
+              QStringLiteral("view: double click in single-click mode does not activate twice"));
+        state.singleClickLaunch = false;
 
         // group header view-toggle button emits groupViewToggleRequested without collapsing
         viewToggleGroupId.clear();
@@ -661,6 +679,8 @@ int main(int argc, char *argv[])
                   QStringLiteral("settings: default values are default font and 12px"));
             check(overlay->launchAtLoginCheck() && !overlay->launchAtLoginCheck()->isChecked(),
                   QStringLiteral("settings: launch-at-login checkbox starts unchecked for isolated Run key"));
+            check(overlay->launchModeCombo() && overlay->launchModeCombo()->currentIndex() == 0,
+                  QStringLiteral("settings: launch mode defaults to double click"));
             check(overlay->fontCombo()->y() == overlay->fontSizeSpin()->y()
                       && overlay->fontSizeSpin()->width() == 84,
                   QStringLiteral("settings: font family and compact font size share one row"));
@@ -670,6 +690,7 @@ int main(int argc, char *argv[])
                 chosenFamily = overlay->fontCombo()->currentData().toString();
             }
             overlay->fontSizeSpin()->setValue(15);
+            overlay->launchModeCombo()->setCurrentIndex(1);
             QTest::qWait(80);
 
             check(qAbs(w.windowOpacity() - 1.0) < 0.001 && !w.testAttribute(Qt::WA_TranslucentBackground),
@@ -687,8 +708,9 @@ int main(int argc, char *argv[])
         saved.configPath = configPath;
         check(Backend::loadConfig(saved) == Backend::LoadResult::Loaded
                   && saved.fontSize == 15
-                  && saved.fontFamily == chosenFamily,
-              QStringLiteral("settings: fontFamily and fontSize persisted to config"));
+                  && saved.fontFamily == chosenFamily
+                  && saved.singleClickLaunch,
+              QStringLiteral("settings: fontFamily, fontSize and launchMode persisted to config"));
 
         {
             MainWindow w2(configPath, false);
@@ -703,12 +725,16 @@ int main(int argc, char *argv[])
             w2.devOpenSettings();
             QTest::qWait(40);
             auto *overlay = w2.findChild<SettingsOverlay *>(QStringLiteral("settingsOverlay"));
+            check(overlay->launchModeCombo()->currentIndex() == 1,
+                  QStringLiteral("settings: saved single-click mode restored on reopen"));
             auto *resetBtn = overlay->findChild<QPushButton *>(QStringLiteral("settingsReset"));
             QTest::mouseClick(resetBtn, Qt::LeftButton);
             QTest::qWait(60);
             check(overlay->fontSizeSpin()->value() == 12
                       && Theme::fontBaseSize() == 12 && Theme::fontFamily().isEmpty(),
                   QStringLiteral("settings: reset restores default font and 12px"));
+            check(overlay->launchModeCombo()->currentIndex() == 0,
+                  QStringLiteral("settings: reset restores double-click launch mode"));
             overlay->closeOverlay();
             w2.hide();
             QTest::qWait(50);

@@ -1762,6 +1762,24 @@ void AppListView::mouseReleaseEvent(QMouseEvent *event)
         update();
         return;
     }
+    if (d->state && d->state->singleClickLaunch) {
+        const QString pressedKey = d->pressedRowKey;
+        d->pressedRowKey.clear();
+        if (!pressedKey.isEmpty()) {
+            const QPointF wt(event->pos());
+            if (d->empty.mode == Private::EmptyMode::None &&
+                !(d->thumbVisible && d->thumbHitRect().contains(wt)) &&
+                d->headerIndexAt(wt) < 0 && d->emptyGroupBtnAt(wt) < 0) {
+                Private::Row *row = d->rowAt(wt);
+                if (row && row->key == pressedKey) {
+                    d->selectKey(row->key);
+                    d->pulseFlash(row->key);
+                    Private::Row copy = *row;
+                    d->activateRow(copy);
+                }
+            }
+        }
+    }
     d->fadeFlash();
     QWidget::mouseReleaseEvent(event);
 }
@@ -1771,6 +1789,7 @@ void AppListView::mouseDoubleClickEvent(QMouseEvent *event)
     // Consume the pending press key once so a second, unaccompanied DblClick cannot re-fire.
     const QString pressedKey = d->pressedRowKey;
     d->pressedRowKey.clear();
+    if (d->state && d->state->singleClickLaunch) return;
     if (event->button() != Qt::LeftButton) {
         QWidget::mouseDoubleClickEvent(event);
         return;

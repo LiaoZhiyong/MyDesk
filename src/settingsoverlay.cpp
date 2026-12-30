@@ -450,6 +450,23 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     main->addWidget(m_previewLabel);
     main->addSpacing(14);
 
+    auto *launchModeRow = new QHBoxLayout;
+    launchModeRow->setContentsMargins(0, 0, 0, 0);
+    launchModeRow->setSpacing(12);
+    m_launchModeLabel = new QLabel(QStringLiteral("启动方式"), m_card);
+    m_launchModeLabel->setObjectName(QStringLiteral("settingsLabel"));
+    launchModeRow->addWidget(m_launchModeLabel);
+
+    m_launchModeCombo = new FlatComboBox(m_card);
+    m_launchModeCombo->setObjectName(QStringLiteral("settingsLaunchModeCombo"));
+    m_launchModeCombo->setFixedHeight(34);
+    m_launchModeCombo->addItem(QStringLiteral("双击运行"), false);
+    m_launchModeCombo->addItem(QStringLiteral("单击运行"), true);
+    m_launchModeCombo->setToolTip(QStringLiteral("选择单击或双击应用、文件夹条目来启动或打开"));
+    launchModeRow->addWidget(m_launchModeCombo, 1);
+    main->addLayout(launchModeRow);
+    main->addSpacing(12);
+
     m_launchAtLoginCheck = new QCheckBox(QStringLiteral("开机启动"), m_card);
     m_launchAtLoginCheck->setObjectName(QStringLiteral("settingsLaunchAtLogin"));
     m_launchAtLoginCheck->setCursor(Qt::PointingHandCursor);
@@ -488,6 +505,10 @@ SettingsOverlay::SettingsOverlay(QWidget *parent)
     connect(m_launchAtLoginCheck, &QCheckBox::toggled, this, [this](bool checked) {
         if (!m_loading) emit launchAtLoginRequested(checked);
     });
+    connect(m_launchModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int) {
+                if (!m_loading) emit launchModeRequested(m_launchModeCombo->currentData().toBool());
+            });
 
     for (QWidget *w : findChildren<QWidget *>()) {
         if (w && w->focusPolicy() != Qt::NoFocus)
@@ -552,8 +573,10 @@ void SettingsOverlay::refreshFontsInternal()
     m_title->setFont(Theme::font(15, QFont::DemiBold));
     m_fontLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_sizeLabel->setFont(Theme::font(12, QFont::DemiBold));
+    m_launchModeLabel->setFont(Theme::font(12, QFont::DemiBold));
     m_launchAtLoginCheck->setFont(Theme::font(13, QFont::DemiBold));
     m_fontCombo->setFont(Theme::font(13, QFont::Normal));
+    m_launchModeCombo->setFont(Theme::font(13, QFont::Normal));
     m_fontSizeSpin->setFont(Theme::font(13, QFont::Normal));
     m_resetBtn->setFont(Theme::font(13, QFont::DemiBold));
     m_doneBtn->setFont(Theme::font(13, QFont::DemiBold));
@@ -615,7 +638,7 @@ void SettingsOverlay::ensureFontCandidates()
     }
 }
 
-void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchAtLogin)
+void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchAtLogin, bool singleClickLaunch)
 {
     m_loading = true;
     ensureFontCandidates();
@@ -626,6 +649,7 @@ void SettingsOverlay::open(const QString &fontFamily, int fontSize, bool launchA
     }
     m_fontCombo->setCurrentIndex(qMax(0, idx));
     m_fontSizeSpin->setValue(qBound(10, fontSize, 20));
+    m_launchModeCombo->setCurrentIndex(singleClickLaunch ? 1 : 0);
     m_launchAtLoginCheck->setChecked(launchAtLogin);
     refreshFontsInternal();
     m_loading = false;
@@ -677,10 +701,13 @@ void SettingsOverlay::resetToDefaults()
     m_loading = true;
     m_fontCombo->setCurrentIndex(0);
     m_fontSizeSpin->setValue(12);
+    const bool resetLaunchMode = m_launchModeCombo->currentIndex() != 0;
+    m_launchModeCombo->setCurrentIndex(0);
     const bool disableLaunchAtLogin = m_launchAtLoginCheck->isChecked();
     m_launchAtLoginCheck->setChecked(false);
     m_loading = false;
     emitCurrentSettings();
+    if (resetLaunchMode) emit launchModeRequested(false);
     if (disableLaunchAtLogin) emit launchAtLoginRequested(false);
 }
 
@@ -688,7 +715,7 @@ void SettingsOverlay::focusNextChildInOverlay(bool forward)
 {
     const QList<QWidget *> order = QList<QWidget *>()
                                    << m_closeBtn << m_fontCombo << m_fontSizeSpin
-                                   << m_launchAtLoginCheck << m_resetBtn << m_doneBtn;
+                                   << m_launchModeCombo << m_launchAtLoginCheck << m_resetBtn << m_doneBtn;
     QWidget *current = QApplication::focusWidget();
     if (!current) current = focusWidget();
     int idx = -1;

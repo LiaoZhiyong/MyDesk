@@ -16,7 +16,7 @@ class SettingsOverlay : public QWidget {
 public:
     explicit SettingsOverlay(QWidget *parent = nullptr);
 
-    void open(const QString &fontFamily, int fontSize, bool launchAtLogin);
+    void open(const QString &fontFamily, int fontSize, bool launchAtLogin, bool singleClickLaunch = false);
     void closeOverlay();
     bool isOpen() const { return m_open; }
     void relayout();
@@ -26,10 +26,12 @@ public:
     QComboBox *fontCombo() const { return m_fontCombo; }
     QSpinBox *fontSizeSpin() const { return m_fontSizeSpin; }
     QCheckBox *launchAtLoginCheck() const { return m_launchAtLoginCheck; }
+    QComboBox *launchModeCombo() const { return m_launchModeCombo; }
 
 signals:
     void settingsChanged(const QString &fontFamily, int fontSize);
     void launchAtLoginRequested(bool enabled);
+    void launchModeRequested(bool singleClick);
     void closed();
 
 protected:
@@ -52,8 +54,10 @@ private:
     QLabel *m_fontLabel = nullptr;
     QLabel *m_sizeLabel = nullptr;
     QLabel *m_previewLabel = nullptr;
+    QLabel *m_launchModeLabel = nullptr;
     QCheckBox *m_launchAtLoginCheck = nullptr;
     QComboBox *m_fontCombo = nullptr;
+    QComboBox *m_launchModeCombo = nullptr;
     QSpinBox *m_fontSizeSpin = nullptr;
     QPushButton *m_resetBtn = nullptr;
     QPushButton *m_doneBtn = nullptr;

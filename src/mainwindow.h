@@ -92,6 +92,7 @@ private:
     void onAddGroupClicked();
     void onSettingsClicked();
     void onSettingsChanged(const QString &fontFamily, int fontSize);
+    void onLaunchModeRequested(bool singleClick);
     void onLaunchAtLoginRequested(bool enabled);
     void onGroupSubmitted(const QString &name, const QString &path);
     void onGroupToggleRequested(const QString &groupId);

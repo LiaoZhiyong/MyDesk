@@ -242,6 +242,7 @@ void MainWindow::setupUi()
     connect(m_bottomBar->addGroupButton(), &QToolButton::clicked, this, &MainWindow::onAddGroupClicked);
     connect(m_settingsOverlay, &SettingsOverlay::settingsChanged, this, &MainWindow::onSettingsChanged);
     connect(m_settingsOverlay, &SettingsOverlay::launchAtLoginRequested, this, &MainWindow::onLaunchAtLoginRequested);
+    connect(m_settingsOverlay, &SettingsOverlay::launchModeRequested, this, &MainWindow::onLaunchModeRequested);
     connect(m_overlay, &AddGroupOverlay::closed, this, &MainWindow::onOverlayClosed);
     connect(m_confirm, &ConfirmOverlay::closed, this, &MainWindow::onOverlayClosed);
     connect(m_settingsOverlay, &SettingsOverlay::closed, this, &MainWindow::onOverlayClosed);
@@ -881,7 +882,7 @@ void MainWindow::onAddGroupClicked()
 void MainWindow::onSettingsClicked()
 {
     if (anyOverlayOpen()) return;
-    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize, readLaunchAtLoginEnabled());
+    m_settingsOverlay->open(m_state.fontFamily, m_state.fontSize, readLaunchAtLoginEnabled(), m_state.singleClickLaunch);
     onOverlayOpened();
 }
 
@@ -890,6 +891,12 @@ void MainWindow::onSettingsChanged(const QString &fontFamily, int fontSize)
     m_state.fontFamily = fontFamily.trimmed();
     m_state.fontSize = qBound(10, fontSize, 20);
     applyAppearance();
+    saveState();
+}
+
+void MainWindow::onLaunchModeRequested(bool singleClick)
+{
+    m_state.singleClickLaunch = singleClick;
     saveState();
 }
 

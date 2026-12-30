@@ -566,6 +566,7 @@ LoadResult loadConfig(AppState &state, QString *error)
         state.groups.clear();
         state.viewMode = ViewMode::List;
         state.pinned = false;
+        state.singleClickLaunch = false;
         state.fontFamily.clear();
         state.fontSize = 12;
         state.placement = WindowPlacement();
@@ -593,6 +594,7 @@ LoadResult loadConfig(AppState &state, QString *error)
                         ? ViewMode::Grid
                         : ViewMode::List;
     next.pinned = root.value(QStringLiteral("pinned")).toBool(false);
+    next.singleClickLaunch = root.value(QStringLiteral("launchMode")).toString() == QStringLiteral("single");
     next.fontFamily = root.value(QStringLiteral("fontFamily")).toString().trimmed();
     next.fontSize = qBound(10, root.value(QStringLiteral("fontSize")).toInt(12), 20);
 
@@ -652,6 +654,7 @@ bool saveConfig(const AppState &state, QString *error)
     root.insert(QStringLiteral("version"), 1);
     root.insert(QStringLiteral("view"), state.viewMode == ViewMode::Grid ? QStringLiteral("grid") : QStringLiteral("list"));
     root.insert(QStringLiteral("pinned"), state.pinned);
+    root.insert(QStringLiteral("launchMode"), state.singleClickLaunch ? QStringLiteral("single") : QStringLiteral("double"));
     root.insert(QStringLiteral("fontFamily"), state.fontFamily);
     root.insert(QStringLiteral("fontSize"), qBound(10, state.fontSize, 20));
     if (state.placement.valid) {
